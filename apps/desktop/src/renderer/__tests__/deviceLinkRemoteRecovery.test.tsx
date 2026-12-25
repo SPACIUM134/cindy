@@ -40,6 +40,7 @@ vi.mock('@/lib/logger', () => ({
 
 import { useDeviceLinkRemoteProjects } from '@/features/device-link/useDeviceLinkRemoteProjects';
 import { remoteProjectsStore, useRemoteRunningScheduleRows } from '@/features/device-link/remoteProjectsStore';
+import { getTaskRead } from '@/features/device-link/remoteTaskReads';
 import { revokedDevicesStore } from '@/features/device-link/revokedDevicesStore';
 import { prefetchDeviceProviders, evictDeviceProviders } from '@/hooks/useDeviceProviders';
 import { prefetchDeviceCapabilities, evictDeviceCapabilities } from '@/hooks/useAgentCapabilities';
@@ -147,6 +148,75 @@ afterEach(() => {
 });
 
 describe('multi-device recovery lifecycle', () => {
+  it('preserves a subscription failure until a validated list arrives after reconnect', async () => {
+    const list = deferred<unknown>();
+    subscribe.mockImplementation(async (id: string) => {
+      if (id === 'slow') throw new Error('CINDY_UPSTREAM_DISCONNECTED');
+    });
+    invoke.mockImplementation(async (peer, channel) => {
+      if (peer === 'slow' && channel === 'local-db:sessions:list') return list.promise;
+      return channel === 'maker:schedule:list-sidebar-index-runs' ? { runs: [] } : [];
+    });
+    renderHook(() => useDeviceLinkRemoteProjects());
+    await settle();
+    expect(getTaskRead('slow', 'active')).toMatchObject({ failure: 'disconnected', lastSuccessAt: null });
+    expect(getTaskRead('healthy', 'active')?.failure).toBeNull();
+    subscribe.mockResolvedValue({});
+    act(() => listeners.onPeerLinkReopened({ deviceId: 'slow' }));
+    await settle();
+    expect(getTaskRead('slow', 'active')?.recoveredAt).toBeNull();
+    list.resolve([]);
+    await settle();
+    expect(getTaskRead('slow', 'active')).toMatchObject({ failure: null, recoveredAt: expect.any(Number) });
+  });
+
+  it('clears read evidence and cached tasks on revocation, even with a pending reply', async () => {
+    const pending = deferred<unknown>();
+    invoke.mockImplementation(async (peer, channel) => {
+      if (peer === 'slow' && channel === 'local-db:sessions:list') return pending.promise;
+      return channel === 'maker:schedule:list-sidebar-index-runs' ? { runs: [] } : [];
+    });
+    renderHook(() => useDeviceLinkRemoteProjects());
+    await settle();
+    expect(getTaskRead('healthy', 'active')?.lastSuccessAt).toEqual(expect.any(Number));
+    act(() => listeners.onAccessRevoked({ deviceId: 'healthy' }));
+    act(() => listeners.onAccessRevoked({ deviceId: 'slow' }));
+    pending.resolve([]);
+    await settle();
+    for (const peer of peers) {
+      expect(getTaskRead(peer.deviceId, 'active')).toBeUndefined();
+      expect(remoteProjectsStore.hasDevice(peer.deviceId)).toBe(false);
+      expect(clearCachedDevice).toHaveBeenCalledWith(peer.deviceId);
+    }
+  });
+
+  it('does not reuse a prior account’s failure or pending response for the same peer', async () => {
+    setDataOwnerGeneration('owner-a');
+    onTestFinished(() => setDataOwnerGeneration(null));
+    const pending = deferred<unknown>();
+    invoke.mockImplementation(async (peer, channel) => {
+      if (channel === 'local-db:sessions:list') {
+        if (peer === 'slow') return pending.promise;
+        throw new Error('unknown');
+      }
+      return [];
+    });
+    renderHook(() => useDeviceLinkRemoteProjects());
+    await settle();
+    expect(getTaskRead('healthy', 'active')?.failure).toBe('unknown');
+    invoke.mockImplementation(async (_peer, channel) =>
+      channel === 'maker:schedule:list-sidebar-index-runs' ? { runs: [] } : []);
+    act(() => setDataOwnerGeneration('owner-b'));
+    await settle();
+    pending.reject(new Error('[DEVICE_LINK_TIMEOUT] old owner'));
+    await settle();
+    for (const peer of peers) {
+      expect(getTaskRead(peer.deviceId, 'active')).toMatchObject({
+        lastSuccessAt: expect.any(Number), failure: null, recoveredAt: null,
+      });
+    }
+  });
+
   it.each(['success', 'failure'])('settles the first project catalog on %s after the task list settles', async (outcome) => {
     setDataOwnerGeneration('catalog-owner', 1);
     onTestFinished(() => setDataOwnerGeneration(null));

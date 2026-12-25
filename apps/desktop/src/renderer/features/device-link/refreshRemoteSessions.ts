@@ -13,6 +13,8 @@ import {
   sessionListActivityTime,
 } from '../../../shared/mirrorCacheSessionList';
 import type { Session } from '@/lib/ccAgent.types';
+import { getDataOwnerGeneration, isDataOwnerGenerationCurrent } from '@/contexts/dataOwnerGeneration';
+import { recordTaskRead, taskReadFailure } from './remoteTaskReads';
 import { createLogger } from '@/lib/logger';
 import { extractIpcError, extractRemoteOptionalReadMiss } from '@/utils/ipcError';
 import { readSessionBatch, isSessionListRow as isRemoteSessionListSession } from '@/lib/sessionBatchRead';
@@ -100,12 +102,14 @@ export function isTransientRemoteError(message: string): boolean {
   return MAPPED_REMOTE_TRANSIENT_ERROR_MARKERS.some((m) => message.includes(m));
 }
 
+class InvalidTaskList extends Error {}
+
 function parseRemoteSessionList(value: unknown, expectedStatus: RemoteSessionStatus): Session[] {
   if (
     !Array.isArray(value) ||
     !value.every((session) => isRemoteSessionListSession(session, expectedStatus))
   ) {
-    throw new Error('Invalid remote sessions response');
+    throw new InvalidTaskList('Invalid remote sessions response');
   }
   return value as unknown as Session[];
 }
@@ -140,7 +144,9 @@ async function readRemoteTeammateTasks(
     return rows.flatMap(({ sessionId, value }) => value && value.source === 'bot' && value.status === status
       ? [{ ...value, companion: links.get(sessionId)! }] : []);
   } catch (error) {
-    if (String(error).includes(ACCESS_REVOKED_MARKER)) throw error;
+    if (extractIpcError(error)?.code === ACCESS_REVOKED_MARKER || String(error).includes(ACCESS_REVOKED_MARKER)) {
+      throw error;
+    }
     if (extractRemoteOptionalReadMiss(error, 'local-db:history:query') !== null) {
       markRemoteChannelUnsupported(deviceId, 'local-db:history:query', lifecycleEpoch);
     }
@@ -588,13 +594,16 @@ async function runRefreshRemoteDeviceSessions(
   const status = opts.status ?? 'active';
   const listLimit = status === 'archived' ? ARCHIVED_LIST_LIMIT : LIST_LIMIT;
   const deviceName = name ?? remoteProjectsStore.getDeviceName(deviceId) ?? deviceId;
+  const owner = getDataOwnerGeneration();
   const epoch = remoteProjectsStore.nextSnapshotEpoch(deviceId, status);
+  const current = () =>
+    isDataOwnerGenerationCurrent(owner) && remoteProjectsStore.isLatestSnapshotEpoch(deviceId, epoch, status);
   const resumeGeneration = remoteSessionSyncResumeGeneration(deviceId);
   let timeoutAttempts = 0;
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     if (unresponsiveDevicesStore.has(deviceId)) return 'gave-up';
-    if (!remoteProjectsStore.isLatestSnapshotEpoch(deviceId, epoch, status)) return 'superseded';
+    if (!current()) return 'superseded';
     if (opts.archivedRead && !opts.archivedRead.canAttempt(attempt)) {
       return 'deferred';
     }
@@ -618,17 +627,16 @@ async function runRefreshRemoteDeviceSessions(
           listRejection = error;
           throw error;
         });
-        if (!remoteProjectsStore.isLatestSnapshotEpoch(deviceId, epoch, status))
-          return 'superseded';
+        if (!current()) return 'superseded';
         const ordinary = parseRemoteSessionList(value, status);
+        recordTaskRead(deviceId, status, null);
         clearPeerUpstreamDisconnected(deviceId);
         remoteProjectsStore.mergeDeviceSessions(deviceId, deviceName, ordinary, status);
         if (status === 'active') {
           for (const session of ordinary) reconcileRemoteLegacyErrorTurn(deviceId, session);
         }
-        const teammateTasks = await readRemoteTeammateTasks(deviceId, status, listLimit,
-          () => remoteProjectsStore.isLatestSnapshotEpoch(deviceId, epoch, status));
-        if (!remoteProjectsStore.isLatestSnapshotEpoch(deviceId, epoch, status)) return 'superseded';
+        const teammateTasks = await readRemoteTeammateTasks(deviceId, status, listLimit, current);
+        if (!current()) return 'superseded';
         const sessions = [...new Map([...teammateTasks, ...ordinary].map(session => [session.id, session])).values()];
         const incomingIds = new Set(sessions.map((session) => session.id));
         const missingSessions = remoteProjectsStore
@@ -659,15 +667,13 @@ async function runRefreshRemoteDeviceSessions(
           await probeMissingSessionStatuses(deviceId, epoch, missingCompanionIds, status);
         }
       }
-      return remoteProjectsStore.isLatestSnapshotEpoch(deviceId, epoch, status)
-        ? 'ok'
-        : 'superseded';
+      return current() ? 'ok' : 'superseded';
     } catch (err) {
-      if (!remoteProjectsStore.isLatestSnapshotEpoch(deviceId, epoch, status)) {
+      if (!current()) {
         return 'superseded';
       }
       const message = err instanceof Error ? err.message : String(err);
-      if (message.includes(ACCESS_REVOKED_MARKER)) {
+      if (extractIpcError(err)?.code === ACCESS_REVOKED_MARKER || message.includes(ACCESS_REVOKED_MARKER)) {
         log.debug(`refreshRemoteDeviceSessions access revoked for ${deviceId.slice(0, 8)}`);
         return 'revoked';
       }
@@ -677,6 +683,7 @@ async function runRefreshRemoteDeviceSessions(
       if (isPeerUpstreamDisconnectedError(err)) {
         if (err === listRejection) {
           recordPeerUpstreamDisconnected(deviceId, err, upstreamFence);
+          recordTaskRead(deviceId, status, taskReadFailure(err));
         }
         log.debug(`refreshRemoteDeviceSessions peer upstream disconnected for ${deviceId.slice(0, 8)}`, err);
         return 'gave-up';
@@ -690,6 +697,8 @@ async function runRefreshRemoteDeviceSessions(
         if (err === listRejection && isPeerUpgradingError(err)) {
           recordPeerUpstreamDisconnected(deviceId, err, upstreamFence, { includeUpgrading: true });
         }
+        if (err instanceof InvalidTaskList) recordTaskRead(deviceId, status, 'invalid');
+        else if (err === listRejection) recordTaskRead(deviceId, status, taskReadFailure(err));
         log.debug(`refreshRemoteDeviceSessions gave up for ${deviceId.slice(0, 8)}`, err);
         return 'gave-up';
       }

@@ -12,6 +12,7 @@ import {
   refreshRemoteDeviceSessions,
   isTransientRemoteError,
 } from '@/features/device-link/refreshRemoteSessions';
+import { getTaskRead, taskReadFailure } from '@/features/device-link/remoteTaskReads';
 import { remoteProjectsStore } from '@/features/device-link/remoteProjectsStore';
 import { unresponsiveDevicesStore } from '@/features/device-link/unresponsiveDevicesStore';
 import {
@@ -41,6 +42,79 @@ afterEach(() => {
   remoteProjectsStore.clear();
   clearRemoteSessionActivity();
   vi.unstubAllGlobals();
+});
+
+describe('remote task read evidence', () => {
+  it('keeps authorized rows and the last successful read across timeouts and reconnects', async () => {
+    const id = did();
+    invoke.mockResolvedValueOnce([session('cached')]);
+    await refreshRemoteDeviceSessions(id);
+    const at = getTaskRead(id, 'active')?.lastSuccessAt;
+    expect(at).toEqual(expect.any(Number));
+    invoke.mockRejectedValueOnce(new Error('[DEVICE_LINK_TIMEOUT] private detail'));
+    expect(await refreshRemoteDeviceSessions(id, undefined, { maxAttempts: 1 })).toBe('gave-up');
+    expect(getTaskRead(id, 'active')).toEqual({
+      deviceId: id, status: 'active', lastSuccessAt: at, failure: 'timeout', recoveredAt: null,
+    });
+    expect(remoteProjectsStore.getDeviceSessions(id).map((s) => s.id)).toEqual(['cached']);
+    remoteProjectsStore.markDeviceDisconnected(id);
+    remoteProjectsStore.markBootstrapLoading(id);
+    expect(getTaskRead(id, 'active')?.recoveredAt).toBeNull();
+    invoke.mockResolvedValueOnce([]);
+    await refreshRemoteDeviceSessions(id);
+    expect(getTaskRead(id, 'active')).toMatchObject({ failure: null, recoveredAt: expect.any(Number) });
+  });
+
+  it('isolates first failures, invalid replies, archived lists and schedule reads', async () => {
+    const a = did();
+    const b = did();
+    invoke.mockRejectedValueOnce(new Error('unrecognized REMOTE_DAEMON_STOPPED'));
+    await refreshRemoteDeviceSessions(a, undefined, { maxAttempts: 1 });
+    invoke.mockResolvedValueOnce({ sessions: [] });
+    await refreshRemoteDeviceSessions(b);
+    invoke.mockResolvedValueOnce([]);
+    await refreshRemoteDeviceSessions(a, undefined, { status: 'archived' });
+    invoke.mockResolvedValue({ runs: [] });
+    await refreshRemoteDeviceSessions(a, undefined, { scope: 'schedule', maxAttempts: 1 });
+    expect(getTaskRead(a, 'active')).toMatchObject({ failure: 'unknown', lastSuccessAt: null });
+    expect(getTaskRead(a, 'archived')).toMatchObject({ failure: null, recoveredAt: null });
+    expect(getTaskRead(b, 'active')).toMatchObject({ failure: 'invalid', lastSuccessAt: null });
+    const archivedAt = getTaskRead(a, 'archived')?.lastSuccessAt;
+    expect(archivedAt).toEqual(expect.any(Number));
+    remoteProjectsStore.markSessionStatusFailed(a, 'archived');
+    expect(getTaskRead(a, 'archived')).toMatchObject({ failure: 'unknown', lastSuccessAt: archivedAt });
+    remoteProjectsStore.clear((id) => id === a);
+    expect(getTaskRead(a, 'active')).toBeUndefined();
+    expect(getTaskRead(a, 'archived')).toBeUndefined();
+    expect(getTaskRead(b, 'active')?.failure).toBe('invalid');
+  });
+
+  it.each(['success', 'failure'])('ignores a stale %s after a newer snapshot', async (outcome) => {
+    const id = did();
+    const pending = Promise.withResolvers<Session[]>();
+    invoke.mockReturnValueOnce(pending.promise);
+    const old = refreshRemoteDeviceSessions(id, 'Peer', { maxAttempts: 1 });
+    remoteProjectsStore.nextSnapshotEpoch(id);
+    remoteProjectsStore.setDeviceSessions(id, 'Peer', [session('new')]);
+    if (outcome === 'success') pending.resolve([session('old')]);
+    else pending.reject(new Error('[DEVICE_LINK_TIMEOUT] late'));
+    expect(await old).toBe('superseded');
+    expect(getTaskRead(id, 'active')).toBeUndefined();
+    expect(remoteProjectsStore.getDeviceSessions(id).map((s) => s.id)).toEqual(['new']);
+  });
+
+  it.each([
+    ['[DEVICE_LINK_TIMEOUT] CINDY_UPSTREAM_DISCONNECTED', 'timeout'],
+    ["Error invoking remote method 'device-link:invoke': Error: REMOTE_DAEMON_STOPPED", 'disconnected'],
+    ['CINDY_DAEMON_UPGRADING', 'upgrading'],
+    ['[INTERNAL] CINDY_UPSTREAM_DISCONNECTED', 'disconnected'],
+    ['[DEVICE_LINK_NOT_CONNECTED] link closed', 'disconnected'],
+    ['[DEVICE_LINK_BUSY] CINDY_APP_UPGRADING', 'unknown'],
+    ['timeout while checking CINDY_APP_UPGRADING', 'unknown'],
+    ['REMOTE_DAEMON_STOPPED_ELSEWHERE', 'unknown'],
+  ])('only maps a recognized remote error prefix (%s)', (message, expected) => {
+    expect(taskReadFailure(new Error(message))).toBe(expected);
+  });
 });
 
 it('keeps cached content and leaves recovery probing to main while a device is unresponsive', async () => {

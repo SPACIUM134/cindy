@@ -39,6 +39,7 @@ import {
   removeRemoteSessionActivityForDevice,
 } from './remoteSessionActivityStore';
 import { createRevokedPeerPresenceGate } from './revokedPeerPresenceGate';
+import { getTaskRead, recordTaskRead, taskReadFailure } from './remoteTaskReads';
 import { revokedDevicesStore } from './revokedDevicesStore';
 import { unresponsiveDevicesStore } from './unresponsiveDevicesStore';
 import { untrustedTransportDevicesStore } from './untrustedTransportDevicesStore';
@@ -715,11 +716,21 @@ export function useDeviceLinkRemoteProjects(
       mode: BootstrapMode,
       subscribed: boolean,
     ): Promise<void> => {
+      const before = getTaskRead(deviceId, 'active');
+      const failBootstrap = (error?: unknown) => {
+        if (mode !== 'full') return;
+        const latest = getTaskRead(deviceId, 'active');
+        if (latest !== before && !latest?.failure) return;
+        if (latest === before && (error !== undefined || !latest?.failure)) {
+          recordTaskRead(deviceId, 'active', taskReadFailure(error));
+        }
+        remoteProjectsStore.markBootstrapFailed(deviceId);
+      };
       if (!control.initialized() && !isSharedTaskPeer(deviceId)) await control.probe().catch(() => undefined);
       if (!canBootstrap(deviceId, lifecycleEpoch)) {
         if (mode === 'full' && peerReadable(deviceId) && isRemoteSessionSyncPaused(deviceId)
           && isBootstrapHeld(deviceId, lifecycleEpoch)) {
-          remoteProjectsStore.markBootstrapFailed(deviceId);
+          failBootstrap();
         }
         return;
       }
@@ -730,7 +741,7 @@ export function useDeviceLinkRemoteProjects(
       const canContinue = (): boolean => {
         if (canBootstrap(deviceId, lifecycleEpoch)) return true;
         if (isBootstrapHeld(deviceId, lifecycleEpoch)) {
-          remoteProjectsStore.markBootstrapFailed(deviceId);
+          failBootstrap();
         }
         if (!disposed && mode === 'full') {
           const reason = !eligible.has(deviceId) ? 'ineligible'
@@ -768,7 +779,7 @@ export function useDeviceLinkRemoteProjects(
             }
             if (recordPeerUpstreamDisconnected(deviceId, err, upstreamFence, { includeUpgrading: true })) {
               sessionsSubscribeRetry.add(deviceId);
-              if (mode === 'full') remoteProjectsStore.markBootstrapFailed(deviceId);
+              failBootstrap(err);
             } else if (mode === 'full') {
               remoteProjectsStore.clearBootstrapLoading(deviceId);
             }
@@ -777,7 +788,7 @@ export function useDeviceLinkRemoteProjects(
           if (isPeerUpstreamDisconnectedError(err)) {
             if (recordPeerUpstreamDisconnected(deviceId, err, upstreamFence)) {
               sessionsSubscribeRetry.add(deviceId);
-              if (mode === 'full') remoteProjectsStore.markBootstrapFailed(deviceId);
+              failBootstrap(err);
             } else if (mode === 'full') {
               remoteProjectsStore.clearBootstrapLoading(deviceId);
             }
@@ -789,7 +800,7 @@ export function useDeviceLinkRemoteProjects(
           } else {
             sessionsSubscribeRetry.add(deviceId);
             if (isPeerUpstreamDisconnected(deviceId)) {
-              if (mode === 'full') remoteProjectsStore.markBootstrapFailed(deviceId);
+              failBootstrap(err);
               return;
             }
           }
@@ -824,7 +835,7 @@ export function useDeviceLinkRemoteProjects(
       if (result !== 'ok') log.debug(`sessions bootstrap ended peer=${deviceId.slice(0, 8)} result=${result}`);
       if (result === 'gave-up') {
         if (isPeerUpstreamDisconnected(deviceId)) sessionsSubscribeRetry.add(deviceId);
-        remoteProjectsStore.markBootstrapFailed(deviceId);
+        failBootstrap();
       } else if (result === 'superseded') {
         remoteProjectsStore.clearBootstrapLoading(deviceId);
       }
