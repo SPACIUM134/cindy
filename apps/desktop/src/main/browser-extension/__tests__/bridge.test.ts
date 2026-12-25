@@ -65,6 +65,7 @@ async function credential() {
 }
 
 interface ClientOptions {
+  installedVersion?: string;
   identity?: { id: string; key: Awaited<ReturnType<typeof credential>> };
   browser?: 'chrome' | 'edge' | 'safari';
   extensionId?: string;
@@ -110,6 +111,7 @@ async function fixture(
       'X-My-Browser-Client': id,
       'X-My-Browser-Version': WIRE,
       'X-My-Browser-Family': browser,
+      ...(opts.installedVersion ? { 'X-My-Browser-Installed-Version': opts.installedVersion } : {}),
       'X-My-Browser-Key': key.publicKey,
       ...(session ? { 'X-My-Browser-Session': session } : {}),
       ...extra,
@@ -1107,6 +1109,69 @@ describe('WebSocket keepalive and instant job wakeup', () => {
     expect(await closed).toBe(reason === 'pong timeout' ? 1006 : 4403);
     expect(await f.bridge.status()).toMatchObject({ extension_connected: false });
   });
+
+  it.each(['direct poll', 'reconnect before deadline', 'reconnect after deadline'] as const)(
+    'Edge tabs delivery after job_available: %s',
+    async (scenario) => {
+      let now = Date.now();
+      const deadlines = manualJobDeadlines();
+      const f = await fixture({
+        now: () => now,
+        jobTimeout: 45_000,
+        scheduleJobDeadline: deadlines.schedule,
+        wsPingIntervalMs: 0,
+      });
+      const c = await f.client({ paired: true, browser: 'edge', installedVersion: '0.4.79' });
+      const connect = async () => {
+        const { session } = await c.health();
+        const { ticket } = await c.request('/ws/ticket', {});
+        const { ws } = await openWs(f.url.replace(/^http:/, 'ws:') + '/ws', { Origin: c.origin });
+        if (!ws) throw new Error('WebSocket upgrade rejected');
+        const auth = nextWsMessage(ws);
+        const wake = new Promise<void>((resolve) => {
+          ws.on('message', (raw) => {
+            if (JSON.parse(raw.toString()).type === 'job_available') resolve();
+          });
+        });
+        ws.send(JSON.stringify({ type: 'auth', clientId: c.id, session, ticket }));
+        expect(await auth).toEqual({ type: 'auth_ok' });
+        return { ws, wake };
+      };
+      const first = await connect();
+      let result = f.bridge.act('tabs', { browser: c.id });
+      await first.wake;
+      expect(await f.bridge.status()).toMatchObject({
+        extension_connected: true,
+        clients: [{ browser: 'edge', version: '0.4.79', protocolVersion: WIRE }],
+        pending: 1,
+      });
+      if (scenario !== 'direct poll') {
+        const closed = new Promise<void>((resolve) => first.ws.once('close', () => resolve()));
+        first.ws.close();
+        await closed;
+        if (scenario === 'reconnect after deadline') {
+          now += 45_000;
+          deadlines.expireAll();
+          expect(await result).toMatchObject({ error: 'BROWSER_TIMEOUT', execution: 'not_executed' });
+          expect(await f.bridge.status()).toMatchObject({ extension_connected: false, pending: 0 });
+          const recovered = await connect();
+          expect(await c.request('/poll?nowait=1')).toMatchObject({ status: 200, job: null });
+          result = f.bridge.act('tabs', { browser: c.id });
+          await recovered.wake;
+        } else {
+          const resumed = await connect();
+          await resumed.wake;
+        }
+      }
+      const { job } = await c.request('/poll?nowait=1');
+      expect(job).toMatchObject({ action: 'tabs' });
+      expect((await c.request('/ack', { id: job.id })).ok).toBe(true);
+      expect((await c.request('/result', { id: job.id, result: { ok: true, tabs: [] } })).status).toBe(200);
+      expect(await result).toMatchObject({ ok: true, tabs: [] });
+      expect(deadlines.pending()).toBe(0);
+      expect(await c.request('/poll?nowait=1')).toMatchObject({ status: 200, job: null });
+    },
+  );
 
   it('does not break an in-flight job /result when the WS drops mid-operation', async () => {
     const f = await fixture({ wsPingIntervalMs: 0 });
