@@ -34,8 +34,16 @@ function open(path: string, ctx = local, isCurrent = () => true) {
   return openProjectPdfTab(target, isCurrent);
 }
 
+function localFileBrowser() {
+  return {
+    stat: vi.fn(async ({ relPath }: { relPath: string }) => ({
+      relPath, type: 'file' as const, size: 100, mtimeMs: 1,
+    })),
+  };
+}
+
 beforeEach(() => {
-  vi.stubGlobal('electronAPI', { canRevealChatFile: vi.fn(async () => true) });
+  vi.stubGlobal('electronAPI', { canRevealChatFile: vi.fn(async () => true), fileBrowser: localFileBrowser() });
 });
 
 afterEach(() => {
@@ -121,6 +129,7 @@ describe('project PDF tabs from chat', () => {
     const list = vi.fn(async () => ({ tabs: [other], activeTabId: other.id }));
     vi.stubGlobal('electronAPI', {
       canRevealChatFile: async () => true,
+      fileBrowser: localFileBrowser(),
       sidebarTabWindow: { focus },
       localDb: { rightSidebarTabs: { list } },
     });
@@ -161,6 +170,21 @@ describe('project PDF tabs from chat', () => {
     expect(getPdfTabReading('one', next.id).current).toBeNull();
   });
 
+  it('requires the project file service to accept the exact path before creating or focusing a tab', async () => {
+    await open('C:/papers/a.pdf');
+    await open('C:/papers/b.pdf');
+    const before = getBucket('one');
+    const stat = vi.mocked(window.electronAPI.fileBrowser.stat);
+    stat.mockRejectedValueOnce(new Error('outside workdir'));
+    await expect(open('C:/papers/./junction/other.pdf')).rejects.toThrow();
+    expect(stat).toHaveBeenLastCalledWith({ workdir: local.workingDir, relPath: 'junction/other.pdf' });
+    stat.mockRejectedValueOnce(new Error('file no longer exists'));
+    await expect(open('C:/papers/a.pdf')).rejects.toThrow();
+    stat.mockResolvedValueOnce({ relPath: 'folder.pdf', type: 'directory', size: 0, mtimeMs: 1 });
+    await expect(open('C:/papers/folder.pdf')).rejects.toThrow();
+    expect(getBucket('one')).toBe(before);
+  });
+
   it('uses the host’s original-file check without blocking a project folder named like a cache', async () => {
     const localFile = 'C:/papers/remote-file-cache/a.pdf';
     const managed = 'C:/papers/cache/chat-attachment-cache/a.pdf';
@@ -173,6 +197,7 @@ describe('project PDF tabs from chat', () => {
     await expect(open(managed)).rejects.toThrow();
     check.mockRejectedValueOnce(new Error('unavailable'));
     await expect(open(localFile)).rejects.toThrow();
+    expect(window.electronAPI.fileBrowser.stat).toHaveBeenCalledTimes(1);
     expect(getBucket('one')).toBe(original);
   });
 

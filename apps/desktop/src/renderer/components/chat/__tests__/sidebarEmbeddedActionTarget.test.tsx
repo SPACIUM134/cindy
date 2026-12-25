@@ -177,6 +177,9 @@ describe('sidebar-embedded action target', () => {
         listFileOpeners: vi.fn(async () => []),
         canRevealChatFile: vi.fn(async () => true),
         fileBrowser: {
+          stat: vi.fn(async ({ relPath }: { relPath: string }) => ({
+            relPath, type: 'file', size: 100, mtimeMs: 1,
+          })),
           previewHtml: vi.fn(async () => ({ ok: true, url: 'http://127.0.0.1:12345/preview/' })),
         },
       },
@@ -245,6 +248,29 @@ describe('sidebar-embedded action target', () => {
       fireEvent.click(await enabledPdfAction());
       await waitFor(() => expect(toast.error).toHaveBeenCalledWith('chat.markdownRenderer.openInSidebarFileBrowserFailed'));
       expect(getBucket('pdf').tabs).toHaveLength(0);
+    } finally {
+      _resetStore();
+    }
+  });
+
+  it('rechecks project membership on click and leaves the existing locate action available', async () => {
+    const stat = vi.mocked(window.electronAPI.fileBrowser.stat);
+    const { toast } = await import('@/lib/toast');
+    render(projectPdfMenu());
+    try {
+      fireEvent.click(screen.getByText('pdf-menu'));
+      const action = await enabledPdfAction();
+      stat.mockRejectedValueOnce(new Error('outside workdir'));
+      fireEvent.click(action);
+      await waitFor(() => expect(toast.error).toHaveBeenCalledWith('chat.markdownRenderer.openInSidebarFileBrowserFailed'));
+      expect(stat).toHaveBeenCalledTimes(2);
+      expect(getBucket('pdf').tabs).toHaveLength(0);
+      stat.mockRejectedValueOnce(new Error('outside workdir'));
+      fireEvent.click(screen.getByText('pdf-menu'));
+      await waitFor(() => expect(stat).toHaveBeenCalledTimes(3));
+      expect((screen.getByText('chat.markdownRenderer.openPdfInNewTab') as HTMLButtonElement).disabled).toBe(true);
+      fireEvent.click(screen.getByText('chat.markdownRenderer.openInSidebarFileBrowser'));
+      await waitFor(() => expect(openFileInSidebarFileBrowser).toHaveBeenCalledWith('pdf', 'docs/A.pdf'));
     } finally {
       _resetStore();
     }

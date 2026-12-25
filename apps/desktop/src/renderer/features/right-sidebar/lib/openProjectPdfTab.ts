@@ -42,7 +42,10 @@ export function resolveProjectPdf(
 
 export async function isOriginalProjectPdf(pdf: ProjectPdf): Promise<boolean> {
   try {
-    return (await window.electronAPI?.canRevealChatFile?.(pdf.absolutePath)) === true;
+    const api = window.electronAPI;
+    if ((await api?.canRevealChatFile?.(pdf.absolutePath)) !== true) return false;
+    const stat = await api.fileBrowser.stat({ workdir: pdf.workingDir, relPath: pdf.relPath });
+    return stat.type === 'file';
   } catch {
     return false;
   }
