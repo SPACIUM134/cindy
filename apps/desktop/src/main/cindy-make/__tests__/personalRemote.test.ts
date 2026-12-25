@@ -317,6 +317,36 @@ describe('classifyRemoteGitError', () => {
     [{ stderr: 'error: RPC failed; HTTP 200 curl 55 OpenSSL SSL_write: Broken pipe' }, 'network'],
     [{ stderr: 'curl: (35) TLS handshake failed' }, 'network'],
     [
+      {
+        stderr:
+          "error: RPC failed; curl 60 SSL: no alternative certificate subject name matches target hostname 'example.invalid'",
+      },
+      'network',
+    ],
+    [{ stderr: 'error: RPC failed; curl 35 TLS cert problem: certificate has expired' }, 'network'],
+    [{ stderr: 'error: RPC failed; curl 91 SSL server certificate status verification FAILED' }, 'network'],
+    [
+      {
+        stderr:
+          'error: RPC failed; curl 35 schannel: next InitializeSecurityContext failed: SEC_E_ILLEGAL_MESSAGE (0x80090326) - This error usually occurs when a fatal SSL/TLS alert is received (e.g. handshake failed). More detail may be available in the Windows System event log.',
+      },
+      'network',
+    ],
+    [
+      { stderr: 'error: RPC failed; curl 56 LibreSSL SSL_read: unexpected eof while reading, errno 0' },
+      'network',
+    ],
+    [{ stderr: 'curl: (35) LibreSSL/3.3.6: error:14094410:SSL routines:handshake failure' }, 'network'],
+    [{ stderr: 'error: RPC failed; curl 60 server certificate verification failed' }, 'network'],
+    [{ stderr: 'error: RPC failed; HTTP 200 curl 56 LibreSSL/3.3.6: unexpected eof' }, 'network'],
+    [{ stderr: 'error: RPC failed; HTTP 200 curl 23 Failed writing to /tmp/ssl/data' }, 'failed'],
+    [{ stderr: 'error: RPC failed; HTTP 403 curl 22 The requested URL returned error: 403' }, 'github'],
+    [{ stderr: "error: failed to push some refs to '/tmp/curl 35 SSL: bad cert/repo'" }, 'failed'],
+    [
+      { stderr: 'error: RPC failed; curl 60 SSL: bad certificate\nfatal: Authentication failed' },
+      'github',
+    ],
+    [
       { stderr: "error: failed to push some refs to '/tmp/tls/repo'\r\ncurl: (35) SSL connect error" },
       'network',
     ],
