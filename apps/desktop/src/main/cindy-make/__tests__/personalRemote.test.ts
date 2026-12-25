@@ -293,6 +293,39 @@ describe('classifyRemoteGitError', () => {
     [{ stderr: ' ! [rejected] feature/tls -> feature/tls (non-fast-forward)' }, 'failed'],
     [{ stderr: 'remote: Permission to org/ssl-tools.git denied to user.' }, 'github'],
     [{ stderr: 'fatal: Authentication failed for [REDACTED_URL]\nTLS alert' }, 'github'],
+    [
+      { stderr: "error: failed to push some refs to 'C:\\temp\\x;TLS handshake failed\\fork.git'" },
+      'failed',
+    ],
+    [
+      { stderr: "error: failed to push some refs to '/tmp/x:SSL certificate problem/repo.git'" },
+      'failed',
+    ],
+    [{ stderr: "fatal: cannot lock ref 'refs/heads/x;SSL_ERROR_test': File exists." }, 'failed'],
+    [{ stderr: '[stderr truncated] SSL certificate problem: certificate has expired' }, 'network'],
+    [
+      {
+        stderr:
+          'error: RPC failed; curl 35 schannel: failed to receive handshake, SSL/TLS connection failed',
+      },
+      'network',
+    ],
+    [
+      { stderr: 'error: RPC failed; curl 56 OpenSSL SSL_read: Connection was aborted, errno 10053' },
+      'network',
+    ],
+    [{ stderr: 'error: RPC failed; HTTP 200 curl 55 OpenSSL SSL_write: Broken pipe' }, 'network'],
+    [{ stderr: 'curl: (35) TLS handshake failed' }, 'network'],
+    [
+      { stderr: "error: failed to push some refs to '/tmp/tls/repo'\r\ncurl: (35) SSL connect error" },
+      'network',
+    ],
+    [
+      { stderr: 'remote: Permission to org/repo denied to user.\nOpenSSL SSL_read: aborted' },
+      'github',
+    ],
+    [{ stderr: 'remote: TLS handshake failed' }, 'network'],
+    [{ stderr: 'B4410000:error:0A00010B:SSL routines:wrong version number' }, 'network'],
     [{ stderr: 'curl 35 SSL connect error' }, 'network'],
     [{ stderr: 'fatal: Could not resolve host: example.invalid' }, 'network'],
     [{ stderr: 'fatal: SSL certificate problem: certificate has expired' }, 'network'],

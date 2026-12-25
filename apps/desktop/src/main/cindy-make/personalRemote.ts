@@ -183,10 +183,17 @@ export class PersonalRemoteError extends Error {
 const remoteError = (code: CindyMakeRemoteError) => new PersonalRemoteError(code);
 
 function hasTlsDiagnostic(text: string): boolean {
-  return text.split(/[:;\r\n]/).some((part) => {
-    const message = part.trimStart().replace(/^curl \d+\s+/i, '');
+  return text.split(/[\r\n]/).some((line) => {
+    const message = line
+      .trimStart()
+      .replace(/^\[stderr truncated\]\s*/i, '')
+      .replace(/^remote:\s+/i, '')
+      .replace(/^(?:fatal|error):\s+/i, '')
+      .replace(/^(?:RPC failed;\s*)?(?:HTTP \d+\s+)?curl(?: \d+|: \(\d+\))\s+/i, '');
     return (
-      /^(?:OpenSSL )?SSL(?:_connect\b|_ERROR_| routines\b)/i.test(message) ||
+      /^(?:OpenSSL )?SSL(?:_(?:connect|read|write)\b|_ERROR_| routines\b)/i.test(message) ||
+      /^(?:[\da-f]+:)?error:[\da-f]+:SSL routines:/i.test(message) ||
+      /^schannel: .*SSL\/TLS connection failed\b/i.test(message) ||
       /^GnuTLS(?:_handshake\b| (?:recv|send) error)/i.test(message) ||
       /^(?:SSL(?:\/TLS)?|TLS(?:v[\d.]+)?) (?:peer certificate|certificate|handshake|connect(?:ion)?|alert|error)\b/i.test(
         message,
