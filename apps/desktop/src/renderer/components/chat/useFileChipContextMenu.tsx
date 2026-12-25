@@ -14,6 +14,7 @@ import {
   Package,
   PanelRight,
   Puzzle,
+  SquarePlus,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
@@ -36,6 +37,13 @@ import {
   openExternalFileInSidebarFileBrowser,
   openFileInSidebarFileBrowser,
 } from '@/features/right-sidebar/lib/openInSidebarFileBrowser';
+import {
+  isOriginalProjectPdf,
+  openProjectPdfTab,
+  resolveProjectPdf,
+} from '@/features/right-sidebar/lib/openProjectPdfTab';
+import { useRightSidebarHost } from '@/features/right-sidebar/lib/rightSidebarHostContext';
+import { sidebarTabLimitMessageKey } from '@/features/right-sidebar/lib/sidebarTabLimit';
 import { isRemoteFileOrigin } from '@/lib/sessionFileOrigin';
 import {
   copyRemoteChatFile,
@@ -100,6 +108,7 @@ export interface UseFileChipContextMenu {
 export function useFileChipContextMenu({
   fileName,
   getAbsPath,
+  projectFilePath,
   canOpenInBrowser = false,
   sidebarFileBrowserKind = 'file',
   sidebarOpenSessionId,
@@ -108,6 +117,7 @@ export function useFileChipContextMenu({
 }: {
   fileName: string;
   getAbsPath: () => Promise<string> | string;
+  projectFilePath?: string;
   canOpenInBrowser?: boolean;
   sidebarFileBrowserKind?: 'file' | 'directory';
   sidebarOpenSessionId?: string;
@@ -115,7 +125,13 @@ export function useFileChipContextMenu({
   location?: FileLocation;
 }): UseFileChipContextMenu {
   const { t } = useTranslation();
-  const [menuPos, setMenuPos] = useState<{ x: number; y: number } | null>(null);
+  const [menuPos, setMenuPos] = useState<{
+    x: number;
+    y: number;
+    owner: ReturnType<typeof getDataOwnerGeneration>;
+    pdf: ReturnType<typeof resolveProjectPdf>;
+    pdfAllowed: boolean;
+  } | null>(null);
   const triggerRef = useRef<HTMLElement | null>(null);
   const [sourcePath, setSourcePath] = useState<string | null>(null);
   const sessionFileCtx = useChatSessionFile();
@@ -123,6 +139,18 @@ export function useFileChipContextMenu({
   const sidebarFileTargetSessionId = useSidebarTargetSessionId(
     sessionFileCtx.disableFileSidebar ? undefined : sessionFileCtx.sessionId,
   );
+  const sidebarHost = useRightSidebarHost();
+  const getProjectPdf = () => {
+    if (
+      sidebarFileBrowserKind !== 'file' || location?.line !== undefined || location?.column !== undefined ||
+      canOpenInBrowser || !sidebarFileTargetSessionId || !sidebarHost || sidebarHost.isDetached?.()
+    ) return null;
+    const scope = sidebarHost.getTabAvailabilityInput?.(sidebarFileTargetSessionId);
+    if (!scope || scope.remoteHostId || scope.deviceLinkDeviceId) return null;
+    return resolveProjectPdf(sessionFileCtx, sidebarFileTargetSessionId, fileName, location?.absPath ?? projectFilePath);
+  };
+  const getCurrentPdf = useRef(getProjectPdf);
+  getCurrentPdf.current = getProjectPdf;
   const sidebarBrowserTargetSessionId = useSidebarTargetSessionId(
     sessionFileCtx.disableFileSidebar ? undefined : sidebarOpenSessionId ?? sessionFileCtx.sessionId,
   );
@@ -201,6 +229,30 @@ export function useFileChipContextMenu({
     );
   }
 
+  async function handleOpenProjectPdf(): Promise<void> {
+    setMenuPos(null);
+    if (!menuPos?.pdf || !menuPos.pdfAllowed) return;
+    const { owner, pdf } = menuPos;
+    const trigger = triggerRef.current;
+    const isCurrent = () => {
+      const current = getCurrentPdf.current();
+      return (
+        isDataOwnerGenerationCurrent(owner) &&
+        !!trigger?.isConnected && trigger === triggerRef.current &&
+        current?.sessionId === pdf.sessionId &&
+        current.workingDir === pdf.workingDir &&
+        current.absolutePath === pdf.absolutePath
+      );
+    };
+    try {
+      await openProjectPdfTab(pdf, isCurrent);
+    } catch (error) {
+      if (isCurrent()) {
+        toast.error(t(sidebarTabLimitMessageKey(error) ?? 'chat.markdownRenderer.openInSidebarFileBrowserFailed'));
+      }
+    }
+  }
+
   async function handleOpenInSidebarFileBrowser(): Promise<void> {
     setMenuPos(null);
     const sessionId = sidebarFileTargetSessionId;
@@ -258,7 +310,14 @@ export function useFileChipContextMenu({
 
   const openAt: UseFileChipContextMenu['openAt'] = (x, y, trigger) => {
     triggerRef.current = trigger;
-    setMenuPos({ x, y });
+    const pdf = getProjectPdf();
+    const request = { x, y, owner: getDataOwnerGeneration(), pdf, pdfAllowed: false };
+    setMenuPos(request);
+    if (!pdf) return;
+    void isOriginalProjectPdf(pdf).then((allowed) => {
+      if (!allowed || !isDataOwnerGenerationCurrent(request.owner) || !trigger.isConnected) return;
+      setMenuPos((current) => current === request ? { ...request, pdfAllowed: true } : current);
+    });
   };
 
   const onContextMenu = (e: React.MouseEvent): void => {
@@ -333,6 +392,12 @@ export function useFileChipContextMenu({
                 <DropdownMenuItem onClick={run(handleOpenWithDefault)}>
                   <Package className="mr-2 h-4 w-4" />
                   {t('cindyFiles.installInCindy')}
+                </DropdownMenuItem>
+              ) : null}
+              {menuPos?.pdf ? (
+                <DropdownMenuItem disabled={!menuPos.pdfAllowed} onClick={run(handleOpenProjectPdf)}>
+                  <SquarePlus className="mr-2 h-4 w-4" />
+                  {t('chat.markdownRenderer.openPdfInNewTab')}
                 </DropdownMenuItem>
               ) : null}
               {canLocateInSidebar ? (

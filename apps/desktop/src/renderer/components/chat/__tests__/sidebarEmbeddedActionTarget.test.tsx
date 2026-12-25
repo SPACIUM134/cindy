@@ -19,8 +19,8 @@ vi.mock('@/components/ui/dropdown-menu', () => ({
   DropdownMenuShortcut: ({ children }: { children: ReactNode }) => (
     <span aria-hidden>{children}</span>
   ),
-  DropdownMenuItem: ({ children, onClick }: { children: ReactNode; onClick?: () => void }) => (
-    <button type="button" onClick={onClick}>
+  DropdownMenuItem: ({ children, onClick, disabled }: { children: ReactNode; onClick?: () => void; disabled?: boolean }) => (
+    <button type="button" disabled={disabled} onClick={onClick}>
       {children}
     </button>
   ),
@@ -50,6 +50,9 @@ vi.mock('@/lib/toast', () => ({
 }));
 
 import { SessionNavigationModeProvider } from '@/features/cc-agent/embeddedSessionNavigation';
+import { RightSidebarHostProvider, type RightSidebarHostBridge } from '@/features/right-sidebar/lib/rightSidebarHostContext';
+import { _resetStore, getBucket } from '@/features/right-sidebar/store';
+import { getDataOwnerGeneration, setDataOwnerGeneration } from '@/contexts/dataOwnerGeneration';
 import { openUrlInSidebarBrowser } from '@/features/right-sidebar/lib/openInSidebarBrowser';
 import {
   openExternalFileInSidebarFileBrowser,
@@ -92,6 +95,51 @@ function ExternalFileActionProbe() {
   );
 }
 
+function ProjectPdfProbe({ path, line, directory }: { path: string; line?: number; directory?: boolean }) {
+  const menu = useFileChipContextMenu({
+    fileName: 'A.pdf',
+    getAbsPath: () => path,
+    location: { absPath: path, line },
+    sidebarFileBrowserKind: directory ? 'directory' : 'file',
+  });
+  return (
+    <>
+      <button type="button" onClick={(event) => menu.openAt(10, 20, event.currentTarget)}>pdf-menu</button>
+      {menu.menu}
+    </>
+  );
+}
+
+function projectPdfMenu(
+  host: Partial<RightSidebarHostBridge> = {},
+  path = '/repo/docs/A.pdf',
+  line?: number,
+  directory?: boolean,
+) {
+  return (
+    <RightSidebarHostProvider value={{
+      isCollapsed: () => false,
+      getTabAvailabilityInput: () => ({ remoteHostId: null }),
+      setAvailable: vi.fn(),
+      setSessionId: vi.fn(),
+      setWorkdir: vi.fn(),
+      ...host,
+    }}>
+      <ChatSessionFileProvider value={{
+        sessionId: 'pdf', workingDir: '/repo', origin: LOCAL_FILE_ORIGIN, localConfirmed: true,
+      }}>
+        <ProjectPdfProbe path={path} line={line} directory={directory} />
+      </ChatSessionFileProvider>
+    </RightSidebarHostProvider>
+  );
+}
+
+async function enabledPdfAction() {
+  const item = screen.getByText('chat.markdownRenderer.openPdfInNewTab') as HTMLButtonElement;
+  await waitFor(() => expect(item.disabled).toBe(false));
+  return item;
+}
+
 function LinkActionProbe() {
   const menu = useOpenWithMenu({ sessionId: 'worker-a' });
   return (
@@ -126,6 +174,8 @@ describe('sidebar-embedded action target', () => {
     Object.defineProperty(window, 'electronAPI', {
       configurable: true,
       value: {
+        listFileOpeners: vi.fn(async () => []),
+        canRevealChatFile: vi.fn(async () => true),
         fileBrowser: {
           previewHtml: vi.fn(async () => ({ ok: true, url: 'http://127.0.0.1:12345/preview/' })),
         },
@@ -148,6 +198,76 @@ describe('sidebar-embedded action target', () => {
     await waitFor(() =>
       expect(openUrlInSidebarBrowser).toHaveBeenCalledWith('lead-a', 'file:///repo/src/index.html'),
     );
+  });
+
+  it('keeps explicit PDF comparison separate from the existing locate action', async () => {
+    render(projectPdfMenu());
+    try {
+      fireEvent.click(screen.getByText('pdf-menu'));
+      fireEvent.click(await enabledPdfAction());
+      await waitFor(() => expect(getBucket('pdf').tabs).toHaveLength(1));
+      expect(window.electronAPI.canRevealChatFile).toHaveBeenCalledTimes(2);
+      expect(getBucket('pdf').tabs[0].state).toMatchObject({ selectedFilePath: 'docs/A.pdf' });
+      expect(openFileInSidebarFileBrowser).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByText('pdf-menu'));
+      fireEvent.click(screen.getByText('chat.markdownRenderer.openInSidebarFileBrowser'));
+      await waitFor(() => expect(openFileInSidebarFileBrowser).toHaveBeenCalledWith('pdf', 'docs/A.pdf'));
+    } finally {
+      _resetStore();
+    }
+  });
+
+  it('hides comparison outside the attached local project and for line or directory targets', () => {
+    for (const entry of [
+      projectPdfMenu({ isDetached: () => true }),
+      projectPdfMenu({ getTabAvailabilityInput: () => null }),
+      projectPdfMenu({ getTabAvailabilityInput: () => ({ remoteHostId: 'ssh' }) }),
+      projectPdfMenu({ getTabAvailabilityInput: () => ({ remoteHostId: null, deviceLinkDeviceId: 'phone' }) }),
+      projectPdfMenu({}, '/another/A.pdf'),
+      projectPdfMenu({}, '/repo/A.pdf', 7),
+      projectPdfMenu({}, '/repo/folder.pdf', undefined, true),
+    ]) {
+      const view = render(entry);
+      fireEvent.click(view.getByText('pdf-menu'));
+      expect(view.queryByText('chat.markdownRenderer.openPdfInNewTab')).toBeNull();
+      expect(view.getByText('chat.markdownRenderer.openInSidebarFileBrowser')).toBeTruthy();
+      view.unmount();
+    }
+  });
+
+  it('denies the tab if original-file verification changes between opening and choosing the action', async () => {
+    const check = vi.mocked(window.electronAPI.canRevealChatFile);
+    check.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    const { toast } = await import('@/lib/toast');
+    render(projectPdfMenu());
+    try {
+      fireEvent.click(screen.getByText('pdf-menu'));
+      fireEvent.click(await enabledPdfAction());
+      await waitFor(() => expect(toast.error).toHaveBeenCalledWith('chat.markdownRenderer.openInSidebarFileBrowserFailed'));
+      expect(getBucket('pdf').tabs).toHaveLength(0);
+    } finally {
+      _resetStore();
+    }
+  });
+
+  it('does not carry a menu across an owner or resource change', async () => {
+    const owner = getDataOwnerGeneration();
+    const view = render(projectPdfMenu());
+    try {
+      fireEvent.click(screen.getByText('pdf-menu'));
+      await enabledPdfAction();
+      setDataOwnerGeneration('next');
+      fireEvent.click(screen.getByText('chat.markdownRenderer.openPdfInNewTab'));
+      fireEvent.click(screen.getByText('pdf-menu'));
+      await enabledPdfAction();
+      view.rerender(projectPdfMenu({}, '/repo/other/A.pdf'));
+      fireEvent.click(screen.getByText('chat.markdownRenderer.openPdfInNewTab'));
+      await Promise.resolve();
+      expect(getBucket('pdf').tabs).toHaveLength(0);
+    } finally {
+      setDataOwnerGeneration(owner.dataOwnerId, owner.generation);
+      _resetStore();
+    }
   });
 
   it('routes link menus to the same visible Lead browser bucket', async () => {

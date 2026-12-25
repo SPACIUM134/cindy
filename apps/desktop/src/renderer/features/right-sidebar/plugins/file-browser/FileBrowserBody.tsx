@@ -43,7 +43,8 @@ import {
 } from '@/features/cc-agent/workdir-browse/lib/filterFiles';
 import { basename, dirname, toOsAbsolutePath } from '@/features/cc-agent/workdir-browse/lib/fileMeta';
 import { setFileTabUnsaved } from '@/features/right-sidebar/lib/unsavedFileTabs';
-import { addTab, ensureHydrated } from '@/features/right-sidebar/store';
+import { addTab, ensureHydrated, getPdfTabReading } from '@/features/right-sidebar/store';
+import { isPdfPath } from '@/features/cc-agent/workdir-browse/lib/pdfExt';
 import { toWorkdirRel } from '../../../../../shared/workdirPath';
 
 import {
@@ -117,7 +118,12 @@ function FileBrowserBodyWithWorkdir({
   });
   const renderingHtml = !!state.selectedFilePath && state.previewHtmlPath === state.selectedFilePath
     && isHtmlFilePath(state.selectedFilePath);
-  const fileContent = useFileContent(workdir, renderingHtml ? null : state.selectedFilePath, remoteHostId, deviceId, visible);
+  const pdfReading = !isRemote && ctx.sessionId && state.selectedFilePath && isPdfPath(state.selectedFilePath)
+    ? getPdfTabReading(ctx.sessionId, ctx.tabId)
+    : undefined;
+  const fileContent = useFileContent(
+    workdir, renderingHtml ? null : state.selectedFilePath, remoteHostId, deviceId, visible, !!pdfReading,
+  );
   const [treeOpen, setTreeOpen] = useState(false);
   const [previousEntry, setPreviousEntry] = useState<string | null>(null);
   const [directoryFilter, setDirectoryFilter] = useState('');
@@ -597,6 +603,7 @@ function FileBrowserBodyWithWorkdir({
                 remoteHostId={externalFile ? null : remoteHostId}
                 deviceId={externalFile ? null : deviceId}
                 sessionId={externalFile ? undefined : ctx.sessionId}
+                pdfReading={externalFile ? undefined : pdfReading}
                 relPath={activeRelPath}
                 content={activeContent}
                 allowEdit={!externalFile}

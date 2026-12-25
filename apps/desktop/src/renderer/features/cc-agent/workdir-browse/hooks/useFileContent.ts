@@ -112,6 +112,7 @@ export function useFileContent(
   remoteHostId: string | null = null,
   deviceId: string | null = null,
   visible = true,
+  retainLocalPdf = false,
 ): UseFileContentReturn {
   const contentCacheScope = fileContentScope(workdir, remoteHostId, deviceId);
   const getWatchedContent = useCallback(() => {
@@ -232,7 +233,8 @@ export function useFileContent(
     const stale = () => cancelled || epoch !== readEpoch.current;
     const retainedVideo = resumingFile && isVideoPath(relPath)
       && (previous.content.kind === 'binary' || previous.content.kind === 'cached') ? previous.content : null;
-    if (!retainedVideo) setState({ workdir, relPath, content: { kind: 'loading' } });
+    const retainedPdf = retainLocalPdf && resumingFile && !remoteHostId && !deviceId && previous.content.kind === 'binary';
+    if (!retainedVideo && !retainedPdf) setState({ workdir, relPath, content: { kind: 'loading' } });
 
     void (async () => {
       try {
@@ -365,7 +367,7 @@ export function useFileContent(
     return () => {
       cancelled = true;
     };
-  }, [workdir, relPath, remoteHostId, deviceId, contentCacheScope, refreshTick, visible, fetchRemotePreview, getWatchedContent]);
+  }, [workdir, relPath, remoteHostId, deviceId, contentCacheScope, refreshTick, visible, retainLocalPdf, fetchRemotePreview, getWatchedContent]);
 
   useEffect(() => {
     if (!workdir) return;

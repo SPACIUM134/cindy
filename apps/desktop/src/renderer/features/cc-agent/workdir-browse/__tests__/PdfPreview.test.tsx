@@ -2,6 +2,7 @@
 
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { PdfReading } from '../pdfZoom';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
@@ -205,6 +206,61 @@ describe('PdfPreview scroll position', () => {
     fireEvent.click(view.getByLabelText('attachmentPreview.zoomIn'));
     expect(scrollTo(320)).toBe(1);
     expect(scrollTo(400)).toBe(2);
+  });
+
+  it('restores a tab’s custom zoom and both scroll offsets across hiding and remounting, only for the same version', async () => {
+    const reading: PdfReading = { current: null };
+    const page = { getViewport: () => ({ width: 608, height: 800 }) };
+    const destroy = vi.fn();
+    vi.mocked(pdfjs.getDocument).mockImplementation(() => ({
+      promise: Promise.resolve({ numPages: 12, getPage: async () => page }),
+      destroy,
+    }) as never);
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(800);
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(640);
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(12_000);
+    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(800);
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return Number.parseFloat(this.style.height) || 0;
+    });
+    vi.spyOn(HTMLElement.prototype, 'offsetTop', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.dataset.pdfPage ? (Number(this.dataset.pdfPage) - 1) * this.offsetHeight : 0;
+    });
+    const preview = (visible = true, mtimeMs = 1) => (
+      <PdfPreview workdir="/docs" relPath="test.pdf" size={100} mtimeMs={mtimeMs} reading={reading} visible={visible} />
+    );
+    const view = render(preview());
+    fireEvent.click(await view.findByLabelText('attachmentPreview.zoomIn'));
+    const pages = [...view.container.querySelectorAll<HTMLElement>('[data-pdf-page]')];
+    const root = pages[0].parentElement!.parentElement!;
+    for (const node of pages) {
+      vi.spyOn(node, 'getBoundingClientRect').mockImplementation(() =>
+        new DOMRect(0, node.offsetTop - root.scrollTop, 760, node.offsetHeight));
+    }
+    root.scrollTop = 7068;
+    root.scrollLeft = 74;
+    fireEvent.scroll(root);
+    expect(reading.current).toMatchObject({ page: 8, zoom: { mode: 'custom', scale: 1.25 } });
+    view.rerender(preview(false));
+    root.scrollTop = root.scrollLeft = 0;
+    fireEvent.scroll(root);
+    view.rerender(preview());
+    expect([root.scrollTop, root.scrollLeft]).toEqual([7068, 74]);
+    expect(pdfjs.getDocument).toHaveBeenCalledTimes(1);
+    view.unmount();
+    expect(destroy).toHaveBeenCalledTimes(1);
+
+    const again = render(preview());
+    const input = await again.findByLabelText('attachmentPreview.pageNumber') as HTMLInputElement;
+    const restored = again.container.querySelector('[data-pdf-page]')!.parentElement!.parentElement!;
+    expect(input.value).toBe('8');
+    expect(again.getByText('125%')).toBeTruthy();
+    expect([restored.scrollTop, restored.scrollLeft]).toEqual([7068, 74]);
+    again.rerender(preview(true, 2));
+    await waitFor(() => expect(again.getByText('100%')).toBeTruthy());
+    expect(reading.current).toMatchObject({ page: 1, zoom: { mode: 'width' } });
+    expect([restored.scrollTop, restored.scrollLeft]).toEqual([0, 0]);
+    expect(destroy).toHaveBeenCalledTimes(2);
   });
 
   it('bounds page measurements on long scrolls and ignores a trailing loading indicator', async () => {

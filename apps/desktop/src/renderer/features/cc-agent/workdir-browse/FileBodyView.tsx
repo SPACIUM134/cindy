@@ -59,6 +59,7 @@ import { OpenInSystemActions } from './OpenInSystemActions';
 import { isDrawioPath } from './lib/drawioExt';
 import { isImagePath } from './lib/imageExt';
 import { isPdfPath } from './lib/pdfExt';
+import type { PdfReading } from './pdfZoom';
 import {
   delimiterForSpreadsheetPath,
   isCsvPath,
@@ -118,6 +119,7 @@ function getContextMenuPosition(x: number, y: number): { x: number; y: number } 
 export interface FileBodyViewProps {
   workdir: string;
   visible?: boolean;
+  pdfReading?: PdfReading;
   autosaveReady?: boolean;
   remoteHostId?: string | null;
   deviceId?: string | null;
@@ -153,6 +155,7 @@ export const FileBodyView = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
     onSaved,
     allowEdit = true,
     visible = true,
+    pdfReading,
     autosaveReady = true,
     jumpQuery,
     jumpLine,
@@ -806,6 +809,8 @@ export const FileBodyView = forwardRef<FileBodyHandle, FileBodyViewProps>(functi
     if (isPdfPath(content.stat.relPath)) {
       return (
         <PdfPreview
+          reading={pdfReading}
+          visible={pdfReading ? visible : undefined}
           workdir={workdir}
           relPath={content.stat.relPath}
           size={content.stat.size}

@@ -4,6 +4,7 @@ import { normalizePersistableFavicon } from '../../../shared/faviconPersistence'
 import { createIpcError } from '../../../shared/ipc-errors';
 import { MAX_STATE_JSON_BYTES } from '../../../shared/rightSidebarTabState';
 import { getSessionDeviceId } from '@/features/device-link/remoteProjectsStore';
+import type { PdfReading } from '@/features/cc-agent/workdir-browse/pdfZoom';
 import { getTabKind } from './registry';
 import { clearAllBrowserTabNavigations, clearBrowserTabNavigation } from './lib/browserTabNavigation';
 import { browserWebviewPool } from './lib/browserWebviewPool';
@@ -37,6 +38,7 @@ const memoryOnlySessions = new Set<string>();
 const pendingHandoffBuckets = new Map<string, TabBucket>();
 const closeInterceptors = new Map<string, TabCloseInterceptor>();
 const patchRevisions = new Map<string, number>();
+const pdfReadings = new Map<string, PdfReading>();
 const closingTabIds = new Set<string>();
 const refreshTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const REFRESH_DEBOUNCE_MS = 120;
@@ -347,6 +349,17 @@ function sanitizeHydratedTabState(kind: string, raw: unknown): unknown {
   return { ...state, favicon, ...(state.isAudible === true ? { isAudible: false } : {}) };
 }
 
+export function getPdfTabReading(sessionId: string, tabId: string): PdfReading {
+  const key = tabStateWriteKey(sessionId, tabId);
+  const existing = pdfReadings.get(key);
+  if (existing) return existing;
+  const reading: PdfReading = { current: null };
+  if (getBucket(sessionId).tabs.some((tab) => tab.id === tabId && tab.kind === 'file-browser')) {
+    pdfReadings.set(key, reading);
+  }
+  return reading;
+}
+
 export function getBucket(sessionId: string | null | undefined): TabBucket {
   if (!sessionId) return EMPTY_BUCKET;
   return cache.get(sessionId) ?? EMPTY_BUCKET;
@@ -515,6 +528,7 @@ export async function refreshSessionFromDb(
     }
     if (closingTabIds.has(local.id)) return;
     if (keepLocal(local.id)) forgetClosedTab(sessionId, local.id, local.kind);
+    else pdfReadings.delete(tabStateWriteKey(sessionId, local.id));
   });
   let activeTabId = current.activeTabId;
   if (
@@ -814,6 +828,7 @@ export function hasTabCloseInterceptor(tabId: string): boolean {
 
 function forgetClosedTab(sessionId: string, tabId: string, kind: TabKindId): void {
   const key = tabStateWriteKey(sessionId, tabId);
+  pdfReadings.delete(key);
   patchRevisions.delete(key);
   persistedStateBaselines.delete(key);
   clearTabGroup(tabId);
@@ -1054,6 +1069,7 @@ export async function reorderTabs(sessionId: string, orderedIds: string[]): Prom
 
 export function invalidateSessionCaches(): void {
   clearAllBrowserTabNavigations();
+  pdfReadings.clear();
   const sessionIds = [...cache.keys()];
   cacheGeneration += 1;
   cache.clear();

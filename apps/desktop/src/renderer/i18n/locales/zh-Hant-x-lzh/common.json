@@ -20565,6 +20565,7 @@
       "openInSidebarBrowserTip": "啟於側欄（可於設定改常制）",
       "sidebarPreviewSettingHint": "可於設定以側欄為媒體與文卷常啟之法",
       "openPreviewSettings": "往設定",
+      "openPdfInNewTab": "於新籤中啟之",
       "openInSidebarFileBrowser": "於卷列中定位",
       "openInSidebarFileBrowserFailed": "於側欄卷瀏覽器中開之未成",
       "openInSidebarFileBrowserOutsideWorkdir": "此卷不在今差事之工作目錄內，不能於側欄卷瀏覽器中定位",

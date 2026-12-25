@@ -20859,6 +20859,7 @@
       "openInSidebarBrowserTip": "Ouvrir dans la barre latérale (modifiable dans les paramètres)",
       "sidebarPreviewSettingHint": "Vous pouvez définir la barre latérale par défaut pour les médias et fichiers dans les paramètres",
       "openPreviewSettings": "Ouvrir les paramètres",
+      "openPdfInNewTab": "Ouvrir dans un nouvel onglet",
       "openInSidebarFileBrowser": "Localiser dans la liste des fichiers",
       "openInSidebarFileBrowserFailed": "Impossible d'ouvrir dans le navigateur de fichiers de la barre latérale",
       "openInSidebarFileBrowserOutsideWorkdir": "Ce fichier se trouve en dehors du répertoire de travail de la tâche actuelle et ne peut pas être localisé dans le navigateur de fichiers de la barre latérale",

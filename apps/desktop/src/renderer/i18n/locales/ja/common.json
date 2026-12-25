@@ -20574,6 +20574,7 @@
       "openInSidebarBrowserTip": "サイドバーで開く（設定で既定を変更可能）",
       "sidebarPreviewSettingHint": "設定でメディアとファイルの既定をサイドバー表示に変更できます",
       "openPreviewSettings": "設定を開く",
+      "openPdfInNewTab": "新しいタブで開く",
       "openInSidebarFileBrowser": "ファイル一覧で表示",
       "openInSidebarFileBrowserFailed": "サイドバーのファイルブラウザで開けませんでした",
       "openInSidebarFileBrowserOutsideWorkdir": "このファイルは現在のタスク作業ディレクトリ外にあるため、サイドバーのファイルブラウザで特定できません",

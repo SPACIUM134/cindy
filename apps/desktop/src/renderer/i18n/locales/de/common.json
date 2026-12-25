@@ -20645,6 +20645,7 @@
       "openInSidebarBrowserTip": "In der Seitenleiste öffnen (Standard in den Einstellungen änderbar)",
       "sidebarPreviewSettingHint": "In den Einstellungen lässt sich die Seitenleiste als Standard für Medien und Dateien festlegen",
       "openPreviewSettings": "Einstellungen öffnen",
+      "openPdfInNewTab": "In neuem Tab öffnen",
       "openInSidebarFileBrowser": "In Dateiliste finden",
       "openInSidebarFileBrowserFailed": "Öffnen im Dateibrowser der Seitenleiste fehlgeschlagen",
       "openInSidebarFileBrowserOutsideWorkdir": "Diese Datei liegt außerhalb des Arbeitsverzeichnisses der aktuellen Aufgabe und kann im Dateibrowser der Seitenleiste nicht gefunden werden",

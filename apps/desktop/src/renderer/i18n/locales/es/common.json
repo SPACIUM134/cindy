@@ -20859,6 +20859,7 @@
       "openInSidebarBrowserTip": "Abrir en la barra lateral (cambiable en Configuración)",
       "sidebarPreviewSettingHint": "Puedes elegir la barra lateral como predeterminada para archivos y medios en Configuración",
       "openPreviewSettings": "Abrir configuración",
+      "openPdfInNewTab": "Abrir en una pestaña nueva",
       "openInSidebarFileBrowser": "Localizar en la lista de archivos",
       "openInSidebarFileBrowserFailed": "No se pudo abrir en el explorador de archivos de la barra lateral",
       "openInSidebarFileBrowserOutsideWorkdir": "Este archivo está fuera del directorio de trabajo de la tarea actual y no se puede localizar en el explorador de archivos de la barra lateral",

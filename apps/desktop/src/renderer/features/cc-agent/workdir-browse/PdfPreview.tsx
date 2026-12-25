@@ -19,7 +19,7 @@ import { createLogger } from '@/lib/logger';
 
 import { UnrenderablePlaceholder } from './UnrenderablePlaceholder';
 import { joinPath } from './lib/fileMeta';
-import { getPdfScale, type PdfDimensions, type PdfZoom } from './pdfZoom';
+import { getPdfScale, type PdfDimensions, type PdfReading, type PdfZoom } from './pdfZoom';
 
 const log = createLogger('PdfPreview');
 
@@ -35,11 +35,13 @@ export interface PdfPreviewProps {
   relPath: string;
   size: number;
   mtimeMs: number;
+  reading?: PdfReading;
+  visible?: boolean;
 }
 
 type RenderState =
   | { kind: 'loading' }
-  | { kind: 'rendered'; pageCount: number }
+  | { kind: 'rendered'; documentKey: string }
   | { kind: 'error'; message: string };
 
 type PageRenderState = 'idle' | 'rendering' | 'rendered';
@@ -250,8 +252,9 @@ function PdfPage({
   );
 }
 
-export function PdfPreview({ workdir, relPath, size, mtimeMs }: PdfPreviewProps) {
+export function PdfPreview({ workdir, relPath, size, mtimeMs, reading, visible = true }: PdfPreviewProps) {
   const { t } = useTranslation();
+  const documentKey = reading ? JSON.stringify([workdir, relPath, size, mtimeMs]) : '';
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const pagesHostRef = useRef<HTMLDivElement>(null);
   const [pdfDoc, setPdfDoc] = useState<pdfjs.PDFDocumentProxy | null>(null);
@@ -363,6 +366,28 @@ export function PdfPreview({ workdir, relPath, size, mtimeMs }: PdfPreviewProps)
   const documentVersionRef = useRef(0);
   const [documentVersion, setDocumentVersion] = useState(0);
   const [state, setState] = useState<RenderState>({ kind: 'loading' });
+  const canRemember = visible && state.kind === 'rendered' && state.documentKey === documentKey;
+  const rememberReading = useCallback((pageNumber: number) => {
+    if (!reading || !canRemember) return;
+    const root = scrollContainerRef.current;
+    const page = pagesHostRef.current?.children[pageNumber - 1] as HTMLElement | undefined;
+    if (!root?.clientHeight || !page?.offsetHeight) return;
+    reading.current = {
+      document: documentKey,
+      zoom,
+      page: pageNumber,
+      fraction: (root.scrollTop - page.offsetTop) / page.offsetHeight,
+      left: root.scrollLeft / Math.max(1, root.scrollWidth),
+    };
+  }, [canRemember, documentKey, reading, zoom]);
+
+  useLayoutEffect(() => {
+    const saved = reading?.current;
+    if (canRemember && saved?.document === documentKey) {
+      anchor.current = saved;
+    }
+  }, [canRemember, documentKey, reading]);
+
   useLayoutEffect(() => {
     const root = scrollContainerRef.current;
     if (!root) return;
@@ -397,7 +422,11 @@ export function PdfPreview({ workdir, relPath, size, mtimeMs }: PdfPreviewProps)
       root.scrollLeft = zoom.mode === 'custom' ? saved.left * root.scrollWidth : 0;
     }
     anchor.current = null;
-  }, [zoom, containerSize, pageSizes]);
+  }, [zoom, containerSize, pageSizes, visible, state.kind]);
+
+  useLayoutEffect(() => {
+    rememberReading(currentPage);
+  }, [currentPage, rememberReading]);
 
   useEffect(() => {
     const root = scrollContainerRef.current;
@@ -435,10 +464,11 @@ export function PdfPreview({ workdir, relPath, size, mtimeMs }: PdfPreviewProps)
     setState({ kind: 'loading' });
     setPasswordNeeded(false);
     setPassword('');
-    setCurrentPage(1);
+    const saved = reading?.current?.document === documentKey ? reading.current : null;
+    setCurrentPage(saved?.page ?? 1);
     setPageInput(null);
     setPageSizes({});
-    setZoom({ mode: 'width' });
+    setZoom(saved?.zoom ?? { mode: 'width' });
     anchor.current = null;
     if (scrollContainerRef.current) {
       scrollContainerRef.current.scrollTop = 0;
@@ -473,7 +503,7 @@ export function PdfPreview({ workdir, relPath, size, mtimeMs }: PdfPreviewProps)
         setPageSizes({ 1: { width: viewport.width, height: viewport.height } });
         setPdfDoc(pdf);
         setPageCount(pdf.numPages);
-        setState({ kind: 'rendered', pageCount: pdf.numPages });
+        setState({ kind: 'rendered', documentKey });
       } catch (err) {
         if (cancelled) return;
         log.warn('pdf render failed', { relPath, error: String(err) });
@@ -489,7 +519,7 @@ export function PdfPreview({ workdir, relPath, size, mtimeMs }: PdfPreviewProps)
       passwordReply.current = null;
       void loadingTask?.destroy();
     };
-  }, [workdir, relPath, size, mtimeMs, retry]);
+  }, [workdir, relPath, size, mtimeMs, retry, reading, documentKey]);
 
   useEffect(() => {
     const host = pagesHostRef.current;
@@ -570,8 +600,9 @@ export function PdfPreview({ workdir, relPath, size, mtimeMs }: PdfPreviewProps)
         ref={scrollContainerRef}
         onScroll={() => {
           const root = scrollContainerRef.current;
-          if (!root) return;
+          if (!root || !visible) return;
           if (root.scrollTop > 0 && root.scrollHeight - root.clientHeight - root.scrollTop <= 1) {
+            rememberReading(pageCount);
             setCurrentPage(pageCount);
             return;
           }
@@ -586,7 +617,10 @@ export function PdfPreview({ workdir, relPath, size, mtimeMs }: PdfPreviewProps)
             if (pages[mid].getBoundingClientRect().bottom > edge) high = mid;
             else low = mid + 1;
           }
-          if (low < count) setCurrentPage(low + 1);
+          if (low < count) {
+            rememberReading(low + 1);
+            setCurrentPage(low + 1);
+          }
         }}
         className="relative min-h-0 w-full flex-1 overflow-auto bg-[var(--surface)]"
         style={{ scrollbarGutter: 'stable', overflowAnchor: 'none' }}
@@ -598,7 +632,7 @@ export function PdfPreview({ workdir, relPath, size, mtimeMs }: PdfPreviewProps)
                 key={`${documentVersion}-${index + 1}`}
                 pdf={pdfDoc}
                 pageNumber={index + 1}
-                isVisible={visiblePages.has(index + 1)}
+                isVisible={visible && visiblePages.has(index + 1)}
                 onError={handlePageError}
                 zoom={zoom}
                 containerSize={containerSize}
