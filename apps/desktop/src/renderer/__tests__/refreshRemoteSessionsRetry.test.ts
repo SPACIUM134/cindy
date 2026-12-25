@@ -45,6 +45,108 @@ afterEach(() => {
 });
 
 describe('remote task read evidence', () => {
+  it('honors device revocation before a coalesced rerun in the same grant', async () => {
+    const id = did();
+    const first = Promise.withResolvers<Session[]>();
+    invoke.mockReturnValueOnce(first.promise).mockRejectedValueOnce(new Error('[DEVICE_LINK_TIMEOUT] late'));
+    const a = refreshRemoteDeviceSessions(id, 'A', { maxAttempts: 1 });
+    const b = refreshRemoteDeviceSessions(id, 'A', { maxAttempts: 1 });
+    first.reject(new Error('[DEVICE_LINK_ACCESS_REVOKED] revoked'));
+    expect(await Promise.all([a, b])).toEqual(['revoked', 'revoked']);
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(getTaskRead(id, 'active')).toBeUndefined();
+  });
+
+  it('ignores a late refusal across removal and a fresh grant for the same device', async () => {
+    const id = did();
+    const first = Promise.withResolvers<Session[]>();
+    invoke.mockReturnValueOnce(first.promise).mockResolvedValueOnce([session('fresh')]);
+    const old = refreshRemoteDeviceSessions(id);
+    remoteProjectsStore.removeDevice(id);
+    const granted = refreshRemoteDeviceSessions(id);
+    first.reject(new Error('[DEVICE_LINK_ACCESS_REVOKED] old grant'));
+    expect(await Promise.all([old, granted])).toEqual(['superseded', 'ok']);
+    expect(remoteProjectsStore.getDeviceSessions(id).map((row) => row.id)).toEqual(['fresh']);
+  });
+
+  it.each([
+    'DEVICE_LINK_ACCESS_REVOKED_ELSEWHERE',
+    'CINDY_UPSTREAM_DISCONNECTED',
+    'REMOTE_DAEMON_STOPPED',
+    'DEVICE_LINK_CHANNEL_NOT_ALLOWED',
+    'DEVICE_LINK_REMOTE_DISABLED',
+  ])('uses the timeout code, not a mention of %s, through the retry path', async (mention) => {
+    const id = did();
+    const sleep = vi.fn(noSleep);
+    invoke.mockRejectedValueOnce(new Error(`[DEVICE_LINK_TIMEOUT] mention ${mention}`)).mockResolvedValueOnce([]);
+    expect(await refreshRemoteDeviceSessions(id, undefined, { maxAttempts: 2, sleep })).toBe('ok');
+    expect(sleep).toHaveBeenCalledTimes(1);
+    expect(invoke).toHaveBeenCalledTimes(2);
+    expect(getTaskRead(id, 'active')).toMatchObject({ failure: null, recoveredAt: null });
+  });
+
+  it('keeps a structured timeout authoritative over contradictory text on the final attempt', async () => {
+    const id = did();
+    invoke.mockRejectedValueOnce(Object.assign(new Error('[DEVICE_LINK_ACCESS_REVOKED] stale text'), {
+      code: 'DEVICE_LINK_TIMEOUT',
+    }));
+    expect(await refreshRemoteDeviceSessions(id, undefined, { maxAttempts: 1 })).toBe('gave-up');
+    expect(getTaskRead(id, 'active')?.failure).toBe('timeout');
+  });
+
+  it('keeps the list read when a legacy single-row probe is denied', async () => {
+    const id = did();
+    historyInvoke.mockResolvedValueOnce({ ok: true, sessions: [
+      { id: 'routine', source: 'bot', status: 'active', companion: { id: 'bot', role: 'routine' } },
+    ] });
+    invoke.mockResolvedValueOnce([session('ordinary')]).mockRejectedValueOnce(new Error('[PERMISSION_DENIED] row'));
+    expect(await refreshRemoteDeviceSessions(id)).toBe('ok');
+    expect(remoteProjectsStore.getDeviceSessions(id).map(row => row.id)).toEqual(['ordinary']);
+  });
+
+  it('does not infer access loss from an unrecognized marker suffix', async () => {
+    const id = did();
+    invoke.mockRejectedValueOnce(new Error('DEVICE_LINK_ACCESS_REVOKED_ELSEWHERE'));
+    expect(await refreshRemoteDeviceSessions(id, undefined, { maxAttempts: 1 })).toBe('gave-up');
+    expect(getTaskRead(id, 'active')?.failure).toBe('unknown');
+  });
+
+  it.each(['DEVICE_LINK_ACCESS_REVOKED', 'PERMISSION_DENIED'])('checks batch authority before announcing recovery on %s', async (code) => {
+    const id = did();
+    invoke.mockRejectedValueOnce(new Error('[DEVICE_LINK_TIMEOUT] initial'));
+    await refreshRemoteDeviceSessions(id, undefined, { maxAttempts: 1 });
+    const failed = getTaskRead(id, 'active');
+    const started = Promise.withResolvers<void>();
+    const batch = Promise.withResolvers<unknown>();
+    vi.stubGlobal('window', { electronAPI: { deviceLink: { invoke: async (_id: string, channel: string) => {
+      if (channel === 'local-db:sessions:list') return [];
+      if (channel === 'local-db:history:query') return {
+        ok: true, sessions: [{ id: 'routine', source: 'bot', status: 'active', companion: { id: 'bot', role: 'routine' } }],
+      };
+      started.resolve();
+      return batch.promise;
+    } } } });
+    const refresh = refreshRemoteDeviceSessions(id);
+    await started.promise;
+    expect.soft(getTaskRead(id, 'active')).toBe(failed);
+    batch.reject(new Error(`[${code}] denied`));
+    if (code === 'DEVICE_LINK_ACCESS_REVOKED') {
+      expect(await refresh).toBe('revoked');
+      expect(getTaskRead(id, 'active')).toBe(failed);
+    } else {
+      expect(await refresh).toBe('ok');
+      expect(getTaskRead(id, 'active')?.recoveredAt).toEqual(expect.any(Number));
+    }
+  });
+
+  it('propagates a device denial from a missing companion probe', async () => {
+    const id = did();
+    remoteProjectsStore.setDeviceSessions(id, 'Peer', [session('bot', { source: 'bot' })]);
+    invoke.mockResolvedValueOnce([]).mockRejectedValueOnce(new Error('[DEVICE_LINK_ACCESS_REVOKED] denied'));
+    expect(await refreshRemoteDeviceSessions(id)).toBe('revoked');
+    expect(getTaskRead(id, 'active')).toBeUndefined();
+  });
+
   it('keeps authorized rows and the last successful read across timeouts and reconnects', async () => {
     const id = did();
     invoke.mockResolvedValueOnce([session('cached')]);
@@ -253,6 +355,7 @@ describe('refresh lifecycle cancellation', () => {
 describe('isTransientRemoteError', () => {
   it('瞬态标记 → true', () => {
     expect(isTransientRemoteError('Error: DbClient not ready')).toBe(true);
+    expect(isTransientRemoteError('[PRECONDITION_FAILED] DbClient not ready')).toBe(true);
     expect(isTransientRemoteError('[NOT_CONNECTED] not connected to relay')).toBe(true);
     expect(isTransientRemoteError('DEVICE_OFFLINE target device offline')).toBe(true);
     expect(isTransientRemoteError('[DEVICE_LINK_TIMEOUT] no result within 30000ms')).toBe(true);

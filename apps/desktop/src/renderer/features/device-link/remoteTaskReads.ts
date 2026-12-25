@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { subscribeDataOwnerGeneration } from '@/contexts/dataOwnerGeneration';
-import { extractIpcError } from '@/utils/ipcError';
+import { deviceLinkReadCode } from '@/lib/deviceLinkReadError';
 import type { RemoteSessionStatus } from './remoteProjectsStore';
 
 export type TaskReadFailure = 'timeout' | 'disconnected' | 'upgrading' | 'invalid' | 'unknown';
@@ -14,14 +14,10 @@ export interface TaskRead {
 }
 
 export function taskReadFailure(error: unknown): TaskReadFailure {
-  const ipc = extractIpcError(error);
-  if (ipc?.code === 'DEVICE_LINK_TIMEOUT') return 'timeout';
-  if (ipc?.code === 'DEVICE_LINK_NOT_CONNECTED' || ipc?.code === 'DEVICE_LINK_DEVICE_OFFLINE') return 'disconnected';
-  if (ipc && ipc.code !== 'INTERNAL') return 'unknown';
-  const message = ipc?.message ?? (error instanceof Error ? error.message : typeof error === 'string' ? error : '');
-  const marker = /^(?:Error invoking remote method '[^']+': )?(?:Error: )?\[?([A-Z_]+)(?:\]|:|\s|$)/.exec(message)?.[1];
-  switch (marker) {
+  switch (deviceLinkReadCode(error)) {
     case 'DEVICE_LINK_TIMEOUT': return 'timeout';
+    case 'DEVICE_LINK_NOT_CONNECTED':
+    case 'DEVICE_LINK_DEVICE_OFFLINE':
     case 'CINDY_UPSTREAM_DISCONNECTED':
     case 'REMOTE_DAEMON_STOPPED': return 'disconnected';
     case 'CINDY_APP_UPGRADING':
@@ -30,10 +26,33 @@ export function taskReadFailure(error: unknown): TaskReadFailure {
   }
 }
 
-const reads = {
-  active: new Map<string, TaskRead>(),
-  archived: new Map<string, TaskRead>(),
-};
+const reads = new Map<string, Partial<Record<RemoteSessionStatus, TaskRead>>>();
+
+function readsForDevice(deviceId: string) {
+  let entry = reads.get(deviceId);
+  if (!entry) {
+    entry = {};
+    reads.set(deviceId, entry);
+  }
+  return entry;
+}
+
+export function captureTaskReadGrant(deviceId: string): () => boolean {
+  const entry = readsForDevice(deviceId);
+  return () => reads.get(deviceId) === entry;
+}
+
+const revocationListeners = new Set<(deviceId: string) => void>();
+
+export function subscribeTaskReadRevocation(listener: (deviceId: string) => void): () => void {
+  revocationListeners.add(listener);
+  return () => revocationListeners.delete(listener);
+}
+
+export function reportTaskReadRevocation(deviceId: string): void {
+  for (const listener of revocationListeners) listener(deviceId);
+}
+
 const listeners = new Set<() => void>();
 let notices: readonly TaskRead[] = [];
 const recoveryTimers = new Map<TaskRead, ReturnType<typeof setTimeout>>();
@@ -53,7 +72,7 @@ function removeNotices(matches: (read: TaskRead) => boolean): readonly TaskRead[
 }
 
 export function getTaskRead(deviceId: string, status: RemoteSessionStatus): TaskRead | undefined {
-  return reads[status].get(deviceId);
+  return reads.get(deviceId)?.[status];
 }
 
 export function recordTaskRead(deviceId: string, status: RemoteSessionStatus, failure: TaskReadFailure | null): void {
@@ -64,7 +83,7 @@ export function recordTaskRead(deviceId: string, status: RemoteSessionStatus, fa
     lastSuccessAt: failure ? previous?.lastSuccessAt ?? null : now,
     recoveredAt: !failure && previous?.failure ? now : null,
   };
-  reads[status].set(deviceId, read);
+  readsForDevice(deviceId)[status] = read;
   if (failure === (previous?.failure ?? null)) return;
   const remaining = removeNotices((entry) => entry.deviceId === deviceId && entry.status === status);
   if (read.recoveredAt !== null) {
@@ -77,10 +96,8 @@ export function recordTaskRead(deviceId: string, status: RemoteSessionStatus, fa
 }
 
 export function clearTaskReads(deviceId?: string): void {
-  for (const entries of Object.values(reads)) {
-    if (deviceId === undefined) entries.clear();
-    else entries.delete(deviceId);
-  }
+  if (deviceId === undefined) reads.clear();
+  else reads.delete(deviceId);
   const remaining = removeNotices((read) => deviceId === undefined || read.deviceId === deviceId);
   if (remaining.length !== notices.length) publish(remaining);
 }

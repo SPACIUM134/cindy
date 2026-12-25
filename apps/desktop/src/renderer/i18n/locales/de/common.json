@@ -21630,7 +21630,7 @@
           "upgrading": "Das andere Gerät wird aktualisiert. Nach Abschluss erneut nachsehen.",
           "invalid": "Unerwartetes Listenformat. Kompatibilität der beiden Cindy-Versionen prüfen.",
           "unknown": "Aufgaben nicht lesbar. Ursache unbekannt. Remoteverbindung in Cindy auf dem anderen Gerät prüfen.",
-          "never": "Seit der Anmeldung kein erfolgreicher Abruf",
+          "never": "Kein erfolgreicher Abruf verzeichnet",
           "last": "Zuletzt erfolgreich gelesen um {{time}}",
           "recovered": "Aufgaben von {{device}} wieder lesbar"
         },

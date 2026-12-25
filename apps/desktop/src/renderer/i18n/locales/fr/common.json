@@ -21859,7 +21859,7 @@
           "upgrading": "Mise à jour en cours sur l’autre ordinateur. Attendez la fin de la mise à jour.",
           "invalid": "Format de liste inattendu. Vérifiez la compatibilité des deux versions de Cindy.",
           "unknown": "Lecture impossible. Cause inconnue. Vérifiez la connexion à distance dans Cindy sur cet ordinateur.",
-          "never": "Aucune lecture réussie depuis la connexion",
+          "never": "Aucune lecture réussie enregistrée",
           "last": "Dernière lecture réussie le {{time}}",
           "recovered": "Lecture des tâches de {{device}} rétablie"
         },

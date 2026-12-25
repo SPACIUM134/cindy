@@ -39,7 +39,7 @@ import {
   removeRemoteSessionActivityForDevice,
 } from './remoteSessionActivityStore';
 import { createRevokedPeerPresenceGate } from './revokedPeerPresenceGate';
-import { getTaskRead, recordTaskRead, taskReadFailure } from './remoteTaskReads';
+import { getTaskRead, recordTaskRead, subscribeTaskReadRevocation, taskReadFailure } from './remoteTaskReads';
 import { revokedDevicesStore } from './revokedDevicesStore';
 import { unresponsiveDevicesStore } from './unresponsiveDevicesStore';
 import { untrustedTransportDevicesStore } from './untrustedTransportDevicesStore';
@@ -108,6 +108,7 @@ import {
   prefetchRemotePluginEngines,
 } from '@/hooks/usePluginEngines';
 import { isPluginEngineKind } from '../../../shared/pluginEngines';
+import { deviceLinkReadCode } from '@/lib/deviceLinkReadError';
 import { extractIpcError } from '@/utils/ipcError';
 import { remoteProjectAliases } from './remoteProjectAliases';
 import {
@@ -538,7 +539,7 @@ export function useDeviceLinkRemoteProjects(
       remoteProjectsStore.getDeviceIds().includes(deviceId);
 
     const isAccessRevoked = (err: unknown): boolean =>
-      extractIpcError(err)?.code === 'DEVICE_LINK_ACCESS_REVOKED';
+      deviceLinkReadCode(err) === 'DEVICE_LINK_ACCESS_REVOKED';
 
     const clearArchivedSessionRetry = (deviceId: string): void => {
       clearTimeout(archivedReads.get(deviceId)?.timer);
@@ -665,6 +666,7 @@ export function useDeviceLinkRemoteProjects(
       evictRemotePluginEngines(deviceId, { settle: true });
     };
 
+    const offTaskReadRevocation = subscribeTaskReadRevocation(handleRevoked);
     const canBootstrap = (deviceId: string, lifecycleEpoch: number): boolean =>
       !disposed && peerReadable(deviceId) && eligible.has(deviceId) && !unresponsiveDevicesStore.has(deviceId) &&
       !isRemoteSessionSyncPaused(deviceId) && remoteProjectsStore.getDeviceLifecycleEpoch(deviceId) === lifecycleEpoch;
@@ -1280,9 +1282,7 @@ export function useDeviceLinkRemoteProjects(
         activeReseedTimers.delete(deviceId);
         if (!disposed && peerReadable(deviceId) && eligible.has(deviceId)) {
           if (isRemoteSessionSyncPaused(deviceId)) return;
-          void refreshRemoteDeviceSessions(deviceId, name, { snapshotMode: 'merge', status }).then((result) => {
-            if (result === 'revoked' && !disposed) handleRevoked(deviceId);
-          });
+          void refreshRemoteDeviceSessions(deviceId, name, { snapshotMode: 'merge', status });
         }
       }, RESEED_DEBOUNCE_MS));
     };
@@ -1313,6 +1313,7 @@ export function useDeviceLinkRemoteProjects(
         const missed = scheduleEventsMissed.get(deviceId) ?? 0;
         const indexAge = Date.now() - (remoteScheduleIndexLastRead(deviceId)?.startedAt ?? 0);
         const withSchedule = probeOnly || missed > 0 || indexAge < 0 || indexAge >= PERIODIC_SCHEDULE_INDEX_MS;
+        const lifecycleEpoch = remoteProjectsStore.getDeviceLifecycleEpoch(deviceId);
         const result = await refreshRemoteDeviceSessions(deviceId, name, {
           scope: withSchedule ? 'both' : 'sessions',
           snapshotMode: 'merge',
@@ -1326,7 +1327,9 @@ export function useDeviceLinkRemoteProjects(
           flushPendingRemoteReceiptsForDevice(deviceId);
           void flushPendingRemoteScheduleRunReads(deviceId);
         }
-        if (result === 'revoked' && !disposed) handleRevoked(deviceId);
+        if (result === 'revoked' && !disposed && lifecycleEpoch === remoteProjectsStore.getDeviceLifecycleEpoch(deviceId)) {
+          handleRevoked(deviceId);
+        }
         if (result === 'gave-up' && !disposed && eligible.has(deviceId) && isPeerUpstreamDisconnected(deviceId)) {
           sessionsSubscribeRetry.add(deviceId);
         }
@@ -1985,6 +1988,7 @@ export function useDeviceLinkRemoteProjects(
       offStatus();
       offDirectoryInvalidated?.();
       offAccessRevoked();
+      offTaskReadRevocation();
       offPeerReset?.();
       offPeerReopened?.();
       offRevokedStore();

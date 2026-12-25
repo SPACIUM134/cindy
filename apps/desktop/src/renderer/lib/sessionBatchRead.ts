@@ -1,3 +1,4 @@
+import { deviceLinkReadCode } from './deviceLinkReadError';
 import type { Session } from './ccAgent.types';
 import type { RemoteSessionListSessionLike } from '@cindy/maker-shared/session-list';
 import { DEVICE_LINK_RECONCILIATION_PROBE_MARKER } from '@cindy/maker-shared/device-link-contract';
@@ -88,8 +89,20 @@ export function isSessionListRow(
   );
 }
 
+interface SessionBatchOptions {
+  propagateDeviceRevocation?: boolean;
+}
 
-async function readChunk(ids: string[], deviceId?: string): Promise<SessionReadResult[]> {
+async function readChunk(
+  ids: string[],
+  deviceId: string | undefined,
+  options: SessionBatchOptions,
+): Promise<SessionReadResult[]> {
+  const checkRevocation = (error: unknown) => {
+    if (deviceId && options.propagateDeviceRevocation && deviceLinkReadCode(error) === 'DEVICE_LINK_ACCESS_REVOKED') {
+      throw error;
+    }
+  };
   const getMany = window.electronAPI.localDb?.sessions?.getMany;
   if (deviceId || getMany) {
     try {
@@ -105,6 +118,7 @@ async function readChunk(ids: string[], deviceId?: string): Promise<SessionReadR
       return ids.map((sessionId) => rows.has(sessionId)
         ? { sessionId, value: rows.get(sessionId) } : { sessionId, errorCode: 'NOT_FOUND' });
     } catch (error) {
+      checkRevocation(error);
       const ipcError = extractIpcError(error);
       const code = ipcError?.code;
       const oversized = code === 'PRECONDITION_FAILED' && ipcError?.message === 'REMOTE_SESSION_BATCH_TOO_LARGE';
@@ -120,16 +134,21 @@ async function readChunk(ids: string[], deviceId?: string): Promise<SessionReadR
         : await window.electronAPI.localDb.sessions.get(sessionId);
       return { sessionId, value: value as Session };
     } catch (error) {
+      checkRevocation(error);
       return { sessionId, errorCode: extractIpcError(error)?.code };
     }
   }));
 }
 
-export async function readSessionBatch(ids: readonly string[], deviceId?: string): Promise<SessionReadResult[]> {
+export async function readSessionBatch(
+  ids: readonly string[],
+  deviceId?: string,
+  options: SessionBatchOptions = {},
+): Promise<SessionReadResult[]> {
   const unique = [...new Set(ids)];
   const results: SessionReadResult[] = [];
   for (let offset = 0; offset < unique.length; offset += SESSION_READ_BATCH_LIMIT) {
-    results.push(...await readChunk(unique.slice(offset, offset + SESSION_READ_BATCH_LIMIT), deviceId));
+    results.push(...await readChunk(unique.slice(offset, offset + SESSION_READ_BATCH_LIMIT), deviceId, options));
   }
   return results;
 }

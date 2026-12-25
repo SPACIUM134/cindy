@@ -17,10 +17,11 @@ function Notices() {
   const rows = useTaskReadNotices().map((read) => ({ ...read, name: read.deviceId, online: true }));
   const failures = rows.filter((row) => row.failure);
   return (
-    <>
+    <div data-remote-task-notices>
       {failures.length > 0 && <RemoteTaskReadDetails failures={failures} />}
       {rows.filter((row) => row.recoveredAt !== null).map((row) => <RemoteTaskRecovery key={row.deviceId} row={row} />)}
-    </>
+      <button type="button" data-task-scope-trigger>Next task</button>
+    </div>
   );
 }
 
@@ -48,6 +49,60 @@ it('exposes separate read evidence through a focusable native disclosure', async
   await user.click(summary);
   expect(summary.closest('details')?.open).toBe(false);
   expect(document.activeElement).toBe(summary);
+});
+
+it('keeps the keyboard in the list on recovery and follows the normal Tab order', async () => {
+  const user = userEvent.setup();
+  recordTaskRead('Studio', 'active', 'timeout');
+  render(<Notices />);
+  await user.click(screen.getByText('details'));
+  expect(document.querySelector('details')?.open).toBe(true);
+  await act(async () => recordTaskRead('Studio', 'active', null));
+  expect(document.activeElement).toBe(screen.getByRole('status'));
+  await user.tab();
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Next task' }));
+});
+
+it('leaves focus elsewhere untouched and returns to details if the recovery was interrupted', async () => {
+  const user = userEvent.setup();
+  recordTaskRead('Studio', 'active', 'timeout');
+  render(<Notices />);
+  const next = screen.getByRole('button');
+  await user.click(next);
+  await act(async () => recordTaskRead('Studio', 'active', null));
+  expect(document.activeElement).toBe(next);
+  await act(async () => recordTaskRead('Studio', 'active', 'timeout'));
+  await user.click(screen.getByText('details'));
+  await act(async () => recordTaskRead('Studio', 'active', null));
+  await act(async () => recordTaskRead('Studio', 'active', 'disconnected'));
+  expect(document.activeElement).toBe(screen.getByText('details'));
+});
+
+it('keeps keyboard focus in the list when the focused recovery expires', async () => {
+  vi.useFakeTimers();
+  recordTaskRead('Studio', 'active', 'timeout');
+  render(<Notices />);
+  screen.getByText('details').focus();
+  await act(async () => recordTaskRead('Studio', 'active', null));
+  expect(document.activeElement).toBe(screen.getByRole('status'));
+  await act(async () => { vi.advanceTimersByTime(6000); });
+  expect(screen.queryByRole('status')).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole('button'));
+});
+
+it('cancels the old recovery when another failure interrupts it', () => {
+  vi.useFakeTimers();
+  render(<Notices />);
+  act(() => recordTaskRead('Studio', 'active', 'timeout'));
+  act(() => recordTaskRead('Studio', 'active', null));
+  act(() => { vi.advanceTimersByTime(3000); });
+  act(() => recordTaskRead('Studio', 'active', 'disconnected'));
+  expect(screen.queryByRole('status')).toBeNull();
+  act(() => recordTaskRead('Studio', 'active', null));
+  act(() => { vi.advanceTimersByTime(3000); });
+  expect(screen.getByRole('status').textContent).toBe('recovered Studio');
+  act(() => { vi.advanceTimersByTime(3000); });
+  expect(screen.queryByRole('status')).toBeNull();
 });
 
 it('only announces a fresh success after failure and drops notices on removal', () => {
