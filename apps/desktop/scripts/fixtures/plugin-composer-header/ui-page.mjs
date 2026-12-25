@@ -228,7 +228,7 @@ export default {
       await tooltip.waitFor({ state: 'visible', timeout: 2000 });
       assert.ok((await tooltip.innerText()).includes(fullTitle), 'hover reveals the complete truncated title');
       const tooltipBox = await tooltip.boundingBox();
-      const viewport = page.viewportSize();
+      const viewport = page.viewportSize() ?? await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
       assert.ok(tooltipBox && tooltipBox.x >= 0 && tooltipBox.y >= 0 &&
         tooltipBox.x + tooltipBox.width <= viewport.width + 1 &&
         tooltipBox.y + tooltipBox.height <= viewport.height + 1, 'the full title stays inside the window');
