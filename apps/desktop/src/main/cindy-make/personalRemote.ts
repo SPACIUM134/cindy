@@ -182,6 +182,19 @@ export class PersonalRemoteError extends Error {
 }
 const remoteError = (code: CindyMakeRemoteError) => new PersonalRemoteError(code);
 
+function hasTlsDiagnostic(text: string): boolean {
+  return text.split(/[:;\r\n]/).some((part) => {
+    const message = part.trimStart().replace(/^curl \d+\s+/i, '');
+    return (
+      /^(?:OpenSSL )?SSL(?:_connect\b|_ERROR_| routines\b)/i.test(message) ||
+      /^GnuTLS(?:_handshake\b| (?:recv|send) error)/i.test(message) ||
+      /^(?:SSL(?:\/TLS)?|TLS(?:v[\d.]+)?) (?:peer certificate|certificate|handshake|connect(?:ion)?|alert|error)\b/i.test(
+        message,
+      )
+    );
+  });
+}
+
 export function classifyRemoteGitError(error: unknown): CindyMakeRemoteError {
   if (error instanceof PersonalRemoteError) return error.code;
   const failure = error as { code?: unknown; stderr?: unknown } | undefined;
@@ -196,9 +209,10 @@ export function classifyRemoteGitError(error: unknown): CindyMakeRemoteError {
   )
     return 'github';
   if (
-    /(could not resolve host|failed to connect|timed out|connection (?:reset|refused|was reset)|unable to access|network is unreachable|ssl|tls)/i.test(
+    /(could not resolve host|failed to connect|timed out|connection (?:reset|refused|was reset)|unable to access|network is unreachable)/i.test(
       text,
-    )
+    ) ||
+    hasTlsDiagnostic(text)
   )
     return 'network';
   return 'failed';
