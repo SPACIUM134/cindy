@@ -62,5 +62,5 @@ mountPage({
       voiceInput: { getDataSnapshot: () => ({ settings: { shortcut: voiceShortcut } }), onDataChanged: subscription('release-voice-shortcut') },
     };
   },
-  render: () => <div className="p-6"><KeyboardShortcutsSection /></div>,
+  render: () => <div className="h-screen overflow-y-auto p-6"><KeyboardShortcutsSection /></div>,
 });

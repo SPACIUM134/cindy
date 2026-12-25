@@ -38,7 +38,7 @@ void mountPage({
   }),
   render: (ctx) => (
     <ConfirmDialogProvider>
-      <div className="min-h-screen bg-[var(--surface)] p-4 text-[var(--text-primary)]">
+      <div className="h-screen overflow-y-auto bg-[var(--surface)] p-4 text-[var(--text-primary)]">
         {ctx.data.manual ? <ManualFeishuFixture /> : <FeishuBotSettings />}
       </div>
     </ConfirmDialogProvider>
