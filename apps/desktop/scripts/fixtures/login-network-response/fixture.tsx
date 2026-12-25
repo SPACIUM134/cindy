@@ -1,4 +1,12 @@
 import { LoginPage } from '../../../src/renderer/components/login/LoginPage';
-import { mountPage } from '../../ui-page/harness';
+import { mountPage, subscription } from '../../ui-page/harness';
 
-void mountPage({ render: () => <LoginPage /> });
+void mountPage({
+  host: {
+    windowBehavior: {
+      onWindowsCloseBehaviorRequested: subscription('windows-close-behavior-requested'),
+      onLinuxCloseBehaviorRequested: subscription('linux-close-behavior-requested'),
+    },
+  },
+  render: () => <LoginPage />,
+});
