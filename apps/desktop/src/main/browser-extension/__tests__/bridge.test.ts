@@ -712,6 +712,61 @@ describe('bridge · 作业生命周期', () => {
     expect((await c.request('/ack', { id: delivered.id })).status).toBe(409);
   });
 
+  it('Edge tabs delivery exposes the same timeout before poll, before ack and before result', async () => {
+    const deadlines = manualJobDeadlines();
+    const f = await fixture({ scheduleJobDeadline: deadlines.schedule });
+    const c = await f.client({ paired: true, browser: 'edge', installedVersion: '0.4.79' });
+    await c.health();
+    const tabs = () => f.bridge.act('tabs', { browser: c.id });
+    const poll = async () => {
+      const { job } = await c.request('/poll?nowait=1');
+      expect(job?.action).toBe('tabs');
+      if (typeof job?.id !== 'string' || !job.id) throw new Error('Missing tabs job id');
+      return job.id;
+    };
+    const ack = (id: string) => c.request('/ack', { id });
+    const answer = (id: string) => c.request('/result', { id, result: { ok: true, tabs: [] } });
+    const status = async () => {
+      const current = await f.bridge.status();
+      if (!current.ok) throw new Error('Bridge unavailable');
+      return { connected: current.extension_connected, pending: current.pending };
+    };
+    const failures = [];
+    for (const stage of ['queued', 'delivered', 'acknowledged'] as const) {
+      const pending = tabs();
+      await vi.waitFor(() => expect(deadlines.pending()).toBe(1));
+      const oldId = stage === 'queued' ? undefined : await poll();
+      if (stage === 'acknowledged' && oldId) expect((await ack(oldId)).status).toBe(200);
+      expect(await status()).toEqual({ connected: true, pending: 1 });
+      deadlines.expireAll();
+      const { ok, error, execution, message } = await pending;
+      expect({ ok, error, execution }).toEqual({
+        ok: false,
+        error: 'BROWSER_TIMEOUT',
+        execution: 'not_executed',
+      });
+      failures.push({ ok, error, execution, message });
+      expect(await status()).toEqual({ connected: true, pending: 0 });
+      expect((await c.request('/poll?nowait=1')).job).toBeNull();
+
+      const fresh = tabs();
+      await vi.waitFor(() => expect(deadlines.pending()).toBe(1));
+      const freshId = await poll();
+      expect((await ack(freshId)).status).toBe(200);
+      if (oldId) {
+        expect(freshId === oldId).toBe(false);
+        const late = stage === 'delivered' ? await ack(oldId) : await answer(oldId);
+        expect({ status: late.status, error: late.error }).toEqual({ status: 409, error: 'JOB_EXPIRED' });
+        expect(deadlines.pending()).toBe(1);
+      }
+      expect((await answer(freshId)).status).toBe(200);
+      expect((await fresh).ok).toBe(true);
+      expect(deadlines.pending()).toBe(0);
+    }
+    expect(failures[1]).toEqual(failures[0]);
+    expect(failures[2]).toEqual(failures[0]);
+  });
+
   it('无人领取的排队作业由默认定时器到期,记为 not_executed', async () => {
     const { bridge, ready } = await fixture({ jobTimeout: 30 });
     await ready();
