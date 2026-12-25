@@ -25,7 +25,7 @@ void mountPage({
       onGlobalShortcutTrigger: subscription('shortcut'),
     },
     deviceLink: { onRemotePush: subscription('push') },
-    ghosts: { listSync: () => ({ ghosts: [] }) },
+    ghosts: { listSync: () => ({ ghosts: [] }), onChanged: subscription('ghosts') },
   },
   render: () => <Fixture />,
 });
