@@ -2,7 +2,7 @@
 
 import { fireEvent, render } from '@testing-library/react';
 import { createElement } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { moveTabToGroup } from '../moveTab';
 import {
@@ -136,6 +136,17 @@ afterEach(() => {
 });
 
 describe('页签拖拽的收尾不再依赖 pointerup', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    return () => {
+      try {
+        vi.runOnlyPendingTimers();
+      } finally {
+        vi.useRealTimers();
+      }
+    };
+  });
+
   const dragged = () => vi.mocked(moveTabToGroup);
 
   it('拖到一半窗口失焦也收尾,不卡抓手也不搬页签', () => {
@@ -153,6 +164,8 @@ describe('页签拖拽的收尾不再依赖 pointerup', () => {
       expect(dragSurfaceState()).toEqual(IDLE_SURFACE);
       expect(dragged()).not.toHaveBeenCalled();
       expect(getTabGroup('tear-a')).toBe('left');
+      vi.advanceTimersByTime(100);
+      expect(fireEvent.click(window)).toBe(true);
     } finally {
       view.unmount();
     }
@@ -222,6 +235,8 @@ describe('页签拖拽的收尾不再依赖 pointerup', () => {
       fireEvent.pointerUp(document, { clientX: 860, clientY: 300 });
       expect(dragged()).toHaveBeenCalledTimes(1);
       expect(dragSurfaceState()).toEqual(IDLE_SURFACE);
+      expect(fireEvent.click(window)).toBe(false);
+      expect(fireEvent.click(window)).toBe(true);
     } finally {
       view.unmount();
     }
