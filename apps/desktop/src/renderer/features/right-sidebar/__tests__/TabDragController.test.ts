@@ -136,15 +136,15 @@ afterEach(() => {
 });
 
 describe('页签拖拽的收尾不再依赖 pointerup', () => {
-  beforeEach(() => {
+  beforeEach(({ onTestFinished }) => {
     vi.useFakeTimers();
-    return () => {
+    onTestFinished(() => {
       try {
         vi.runOnlyPendingTimers();
       } finally {
         vi.useRealTimers();
       }
-    };
+    });
   });
 
   const dragged = () => vi.mocked(moveTabToGroup);

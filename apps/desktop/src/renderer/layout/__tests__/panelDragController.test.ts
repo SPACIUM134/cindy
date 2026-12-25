@@ -188,15 +188,15 @@ afterEach(() => {
 });
 
 describe('拖拽收尾后整窗仍可点可滚', () => {
-  beforeEach(() => {
+  beforeEach(({ onTestFinished }) => {
     vi.useFakeTimers();
-    return () => {
+    onTestFinished(() => {
       try {
         vi.runOnlyPendingTimers();
       } finally {
         vi.useRealTimers();
       }
-    };
+    });
   });
 
   it('拖面板中途窗口失焦(pointerup 不再到达)也收尾,不卡抓手', () => {
