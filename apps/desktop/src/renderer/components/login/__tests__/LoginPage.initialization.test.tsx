@@ -348,6 +348,24 @@ describe('login initialization ownership', () => {
 });
 
 describe('login while the Host serving this window did not start', () => {
+  it('hides the local-mode footer at entry only when the Host fails', async () => {
+    const entry = { step: 'entry' } as const;
+    auth.loadLoginState.mockResolvedValue({ success: true, state: entry });
+    const { rerender } = render(<Harness initialState={entry} hostUnavailableReason={null} />);
+
+    await screen.findByTestId('login-panel-entry');
+    const localMode = screen.getByRole('button', { name: 'login.localModeEntry' });
+    expect(localMode).toBe(screen.getByTestId('login-local-mode'));
+    expect((localMode as HTMLButtonElement).disabled).toBe(false);
+
+    rerender(<Harness initialState={entry} hostUnavailableReason="HOST_START_FAILED" />);
+
+    await screen.findByTestId('login-panel-host-unavailable');
+    expect(screen.queryByTestId('login-local-mode')).toBeNull();
+    expect(screen.queryByTestId('login-skip-entry')).toBeNull();
+    expect(auth.enterLocalMode).not.toHaveBeenCalled();
+  });
+
   it('keeps the sign-in form and Skip Sign-In when the context has no Host reason', async () => {
     render(<Harness />);
 
