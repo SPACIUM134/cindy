@@ -1,6 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
+import { setDataOwnerGeneration } from '@/contexts/dataOwnerGeneration';
 import type { Session } from '@/lib/ccAgent.types';
+import { SESSION_READ_BATCH_LIMIT } from '../../shared/sessionRead';
 import { DEVICE_LINK_RECONCILIATION_PROBE_MARKER } from '@cindy/maker-shared/device-link-contract';
 
 vi.mock('@/lib/logger', () => ({
@@ -1764,6 +1766,122 @@ it('does not publish unchanged schedule snapshots or swallow revocation', async 
   off();
   invoke.mockResolvedValueOnce([session('s')]).mockRejectedValueOnce(new Error('DEVICE_LINK_ACCESS_REVOKED'));
   expect(await refreshRemoteDeviceSessions(device, undefined, { scope: 'both' })).toBe('revoked');
+});
+
+describe('remote batch request lifetime', () => {
+  const unsupported = '[DEVICE_LINK_CHANNEL_NOT_ALLOWED] old host';
+
+  async function pendingBatch(ids: string[], source: 'history' | 'missing' = 'history') {
+    const device = did();
+    const started = deferred<void>();
+    const batch = deferred<Session[]>();
+    const rows = ids.map(id => session(id, { source: 'bot' }));
+    if (source === 'missing') remoteProjectsStore.setDeviceSessions(device, 'Peer', rows);
+    const history = source === 'history' ? rows.map(row => ({
+      ...row, companion: { id: 'bot', role: 'routine' },
+    })) : [];
+    const ipc = vi.fn(async (_peer: string, channel: string, args: unknown[]) => {
+      if (channel === 'local-db:sessions:list') return [];
+      if (channel === 'local-db:history:query') return { ok: true, sessions: history };
+      if (channel === 'local-db:sessions:get-many') {
+        started.resolve();
+        return batch.promise;
+      }
+      return session(String(args[0]), { source: 'bot' });
+    });
+    vi.stubGlobal('window', { electronAPI: { deviceLink: { invoke: ipc } } });
+    const refresh = refreshRemoteDeviceSessions(device);
+    await started.promise;
+    expect(ipc).toHaveBeenLastCalledWith(device, 'local-db:sessions:get-many', [ids.slice(0, SESSION_READ_BATCH_LIMIT)]);
+    ipc.mockClear();
+    return { device, ipc, batch, refresh };
+  }
+
+  describe.each(['history', 'missing'] as const)('%s reads', (source) => {
+    it.each(['switch account', 'remove device', 'renew grant'])('stops before fallback on %s', async (change) => {
+      setDataOwnerGeneration('owner-a');
+      onTestFinished(() => setDataOwnerGeneration(null));
+      const { device, ipc, batch, refresh } = await pendingBatch(['old-row'], source);
+      if (change === 'switch account') {
+        setDataOwnerGeneration('owner-b');
+        remoteProjectsStore.clear();
+      } else {
+        remoteProjectsStore.removeDevice(device);
+      }
+      if (change === 'renew grant') remoteProjectsStore.setDeviceSessions(device, 'Peer', [session('fresh')]);
+      batch.reject(new Error(unsupported));
+      expect(await refresh).toBe('superseded');
+      expect(getTaskRead(device, 'active')).toBeUndefined();
+      expect(remoteProjectsStore.getDeviceSessions(device).map(row => row.id))
+        .toEqual(change === 'renew grant' ? ['fresh'] : []);
+      expect(ipc.mock.calls).toEqual([]);
+      if (change !== 'remove device') {
+        ipc.mockImplementation(async (_peer, channel) => channel === 'local-db:sessions:list'
+          ? [session('new-row')] : { ok: true, sessions: [] });
+        expect(await refreshRemoteDeviceSessions(device)).toBe('ok');
+        expect(remoteProjectsStore.getDeviceSessions(device).map(row => row.id)).toEqual(['new-row']);
+      }
+    });
+  });
+
+  it('does not issue another individual GET if the first dispatch invalidates access', async () => {
+    const { device, ipc, batch, refresh } = await pendingBatch(['first', 'second']);
+    ipc.mockImplementationOnce(async () => {
+      remoteProjectsStore.removeDevice(device);
+      return session('first', { source: 'bot' });
+    });
+    batch.reject(new Error('[PRECONDITION_FAILED] REMOTE_SESSION_BATCH_TOO_LARGE'));
+    expect(await refresh).toBe('superseded');
+    expect(remoteProjectsStore.hasDevice(device)).toBe(false);
+    expect(ipc.mock.calls).toEqual([
+      [device, 'local-db:sessions:get', ['first', DEVICE_LINK_RECONCILIATION_PROBE_MARKER]],
+    ]);
+  });
+
+  it.each(['switch account', 'renew grant'])('does not dispatch the next chunk after %s', async (change) => {
+    setDataOwnerGeneration('owner-a');
+    onTestFinished(() => setDataOwnerGeneration(null));
+    const ids = Array.from({ length: SESSION_READ_BATCH_LIMIT + 1 }, (_, index) => `old-${index}`);
+    const { device, ipc, batch, refresh } = await pendingBatch(ids);
+    if (change === 'switch account') {
+      setDataOwnerGeneration('owner-b');
+    } else {
+      remoteProjectsStore.removeDevice(device);
+      remoteProjectsStore.setDeviceSessions(device, 'Peer', [session('fresh')]);
+    }
+    batch.resolve([session('old-0', { source: 'bot' })]);
+    expect(await refresh).toBe('superseded');
+    expect(remoteProjectsStore.getDeviceSessions(device).map(row => row.id))
+      .toEqual(change === 'renew grant' ? ['fresh'] : []);
+    expect(getTaskRead(device, 'active')).toBeUndefined();
+    expect(ipc.mock.calls).toEqual([]);
+  });
+
+  it('keeps individual reads and their probe marker within a valid grant', async () => {
+    const { device, ipc, batch, refresh } = await pendingBatch(['first', 'second']);
+    batch.reject(new Error(unsupported));
+    expect(await refresh).toBe('ok');
+    expect(ipc.mock.calls).toEqual(['first', 'second'].map(id =>
+      [device, 'local-db:sessions:get', [id, DEVICE_LINK_RECONCILIATION_PROBE_MARKER]]));
+    expect(remoteProjectsStore.getDeviceSessions(device).map(row => row.id).sort()).toEqual(['first', 'second']);
+  });
+
+  it('propagates a late individual revocation across a newer snapshot of the same grant', async () => {
+    const { device, ipc, batch, refresh } = await pendingBatch(['pending']);
+    const started = deferred<void>();
+    const single = deferred<Session>();
+    ipc.mockImplementationOnce(async () => {
+      started.resolve();
+      return single.promise;
+    });
+    batch.reject(new Error(unsupported));
+    await started.promise;
+    const newer = refreshRemoteDeviceSessions(device);
+    single.reject(new Error('[DEVICE_LINK_ACCESS_REVOKED] denied'));
+    expect(await Promise.all([refresh, newer])).toEqual(['revoked', 'revoked']);
+    expect(ipc).toHaveBeenCalledOnce();
+    expect(getTaskRead(device, 'active')).toBeUndefined();
+  });
 });
 
 describe('batch reconciliation', () => {

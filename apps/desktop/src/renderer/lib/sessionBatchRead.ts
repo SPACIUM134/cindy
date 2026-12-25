@@ -91,6 +91,7 @@ export function isSessionListRow(
 
 interface SessionBatchOptions {
   propagateDeviceRevocation?: boolean;
+  isCurrent?: () => boolean;
 }
 
 async function readChunk(
@@ -127,7 +128,7 @@ async function readChunk(
       }
     }
   }
-  return Promise.all(ids.map(async (sessionId) => {
+  const readOne = async (sessionId: string): Promise<SessionReadResult> => {
     try {
       const value = deviceId
         ? await window.electronAPI.deviceLink.invoke(deviceId, 'local-db:sessions:get', [sessionId, DEVICE_LINK_RECONCILIATION_PROBE_MARKER])
@@ -137,7 +138,13 @@ async function readChunk(
       checkRevocation(error);
       return { sessionId, errorCode: extractIpcError(error)?.code };
     }
-  }));
+  };
+  const pending: Promise<SessionReadResult>[] = [];
+  for (const sessionId of ids) {
+    if (options.isCurrent?.() === false) break;
+    pending.push(readOne(sessionId));
+  }
+  return Promise.all(pending);
 }
 
 export async function readSessionBatch(
@@ -148,6 +155,7 @@ export async function readSessionBatch(
   const unique = [...new Set(ids)];
   const results: SessionReadResult[] = [];
   for (let offset = 0; offset < unique.length; offset += SESSION_READ_BATCH_LIMIT) {
+    if (options.isCurrent?.() === false) return [];
     results.push(...await readChunk(unique.slice(offset, offset + SESSION_READ_BATCH_LIMIT), deviceId, options));
   }
   return results;

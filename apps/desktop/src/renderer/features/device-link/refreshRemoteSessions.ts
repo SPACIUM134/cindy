@@ -145,7 +145,9 @@ async function readRemoteTeammateTasks(
       cursors.add(cursor);
     } while (current());
     if (!current() || links.size === 0) return [];
-    const rows = await readSessionBatch([...links.keys()].slice(0, limit), deviceId, { propagateDeviceRevocation: true });
+    const rows = await readSessionBatch([...links.keys()].slice(0, limit), deviceId, {
+      propagateDeviceRevocation: true, isCurrent: current,
+    });
     if (!current()) return [];
     return rows.flatMap(({ sessionId, value }) => value && value.source === 'bot' && value.status === status
       ? [{ ...value, companion: links.get(sessionId)! }] : []);
@@ -550,7 +552,7 @@ async function probeMissingSessionStatuses(
   const snapshots = new Map(
     remoteProjectsStore.getDeviceSessions(deviceId).map((session) => [session.id, session]),
   );
-  const results = await readSessionBatch(candidates, deviceId, { propagateDeviceRevocation: true });
+  const results = await readSessionBatch(candidates, deviceId, { propagateDeviceRevocation: true, isCurrent });
   if (!isCurrent()) return;
   const terminalIds = new Set<string>();
   for (const result of results) {
