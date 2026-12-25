@@ -29,27 +29,28 @@ const DEFAULT_STATE: FileBrowserState = {
   selectedFilePath: null,
 };
 
-function FileBrowserTabPillTitle({ state, sessionId, t }: TabPillRenderProps<FileBrowserState>) {
+function FileBrowserTabPillTitle({ state, sessionId, active, t }: TabPillRenderProps<FileBrowserState>) {
   const host = useTabGroupHost();
   const path = state.selectedFilePath;
   if (!path) return <>{t('rightSidebar.tabs.kinds.fileBrowser')}</>;
   const name = basename(path);
   if (
     !sessionId || host?.sessionId !== sessionId || !host.workdir || host.remoteHostId ||
-    host.deviceLinkDeviceId || state.externalFilePath || !isPdfPath(name) || !dirname(path)
+    host.deviceLinkDeviceId || state.externalFilePath || !isPdfPath(name)
   ) return <>{name}</>;
 
-  const duplicate = getBucket(sessionId).tabs.some((tab) => {
+  const directory = dirname(path);
+  const duplicate = directory && getBucket(sessionId).tabs.some((tab) => {
     if (tab.kind !== 'file-browser') return false;
     const other = tab.state as FileBrowserState | null;
     const candidate = other?.selectedFilePath;
     return !other?.externalFilePath && typeof candidate === 'string' && candidate !== path && basename(candidate) === name;
   });
-  if (!duplicate) return <>{name}</>;
+  if (!duplicate) return <span data-keep-tab-visible={active || undefined}>{name}</span>;
   return (
-    <span title={path} className="flex min-w-0 items-center gap-1.5">
+    <span data-keep-tab-visible={active || undefined} title={path} className="flex min-w-0 items-center gap-1.5">
       <span className="truncate">{name}</span>
-      <span className="max-w-[40%] shrink-0 truncate text-[var(--text-tertiary)]">{dirname(path)}</span>
+      <span className="max-w-[40%] shrink-0 truncate text-[var(--text-tertiary)]">{directory}</span>
     </span>
   );
 }
