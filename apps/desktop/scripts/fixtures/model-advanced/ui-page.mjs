@@ -247,11 +247,13 @@ export default {
     await thumb.focus();
     await ui.capture('compaction-slider');
     for (let step = 0; step < 10; step += 1) {
-      const before = await thumb.getAttribute('aria-valuenow');
+      const before = 90 - step;
+      if (await thumb.getAttribute('aria-valuenow') !== String(before))
+        throw new Error(`Expected compaction slider at ${before}% before ArrowLeft`);
       await thumb.press('ArrowLeft');
       await page.waitForFunction(
-        (prev) => document.querySelector('[data-model-compaction] [role="slider"]')?.getAttribute('aria-valuenow') !== prev,
-        before,
+        (expected) => document.querySelector('[data-model-compaction] [role="slider"]')?.getAttribute('aria-valuenow') === expected,
+        String(before - 1),
       );
     }
     await page.waitForFunction(() => document.querySelector('[data-model-compaction] span.tabular-nums')?.textContent?.trim() === '80%');
