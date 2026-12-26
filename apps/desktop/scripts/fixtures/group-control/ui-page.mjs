@@ -324,8 +324,8 @@ export default {
       await page.getByRole('button', { name: await ui.t('bots.send'), exact: true }).click();
       await page.getByTestId('bot-group-timeline').getByText('新话题：弱网重试策略讨论').waitFor();
       await newTopicButton.waitFor();
-      await page.getByTestId('bot-group-topic-reply-bar').first().click();
-      await page.getByText('已核对 Desktop 端打包与自动更新链路，全部通过。', { exact: true }).waitFor();
+      await page.locator('[data-bot-group-message-id="t1"]').getByTestId('bot-group-topic-reply-bar').click();
+      await page.locator('aside.thread-panel').getByText('已核对 Desktop 端打包与自动更新链路，全部通过。', { exact: true }).waitFor();
       assert.equal(await page.getByRole('checkbox', { name: await ui.t('bots.groupChat.server.thread.alsoSend') }).count(), 0, 'alsoSend is hidden in topic mode');
       assert.equal(await page.getByRole('button', { name: await ui.t('bots.groupChat.server.thread.postToMain') }).count(), 0, 'postToMain is hidden in topic mode');
       await ui.capture('topic-mode-thread');
@@ -348,7 +348,7 @@ export default {
       const topic2Row = timeline.locator('[data-bot-group-message-id="t2"]');
       const legacyRow = timeline.locator('[data-bot-group-message-id="legacy-1"]');
       await topic1Row.getByTestId('bot-group-topic-reply-bar').click();
-      await page.getByText('已核对 Desktop 端慢速倒计时与右侧栏选中态联动。', { exact: true }).waitFor();
+      await page.locator('aside.thread-panel').getByText('已核对 Desktop 端慢速倒计时与右侧栏选中态联动。', { exact: true }).waitFor();
       assert.equal(await topic1Row.getByTestId('bot-group-topic-card').getAttribute('data-thread-active'), 'true');
       assert.equal(await topic2Row.getByTestId('bot-group-topic-card').getAttribute('data-thread-active'), null);
       await ui.capture('v2-active-topic');
@@ -361,7 +361,7 @@ export default {
       await page.getByTestId('bot-group-thread-locked-notice').waitFor({ state: 'detached' });
       assert.equal(await page.getByTestId('bot-group-topic-locked-badge').count(), 0);
       await legacyRow.locator('[data-thread-preview="legacy-1"]').click();
-      await page.getByText('历史普通消息下的已有话题回复仍可完整打开。', { exact: true }).waitFor();
+      await page.locator('aside.thread-panel').getByText('历史普通消息下的已有话题回复仍可完整打开。', { exact: true }).waitFor();
       assert.equal(await legacyRow.getAttribute('data-thread-active'), 'true');
       assert.equal(await topic2Row.getByTestId('bot-group-topic-card').getAttribute('data-thread-active'), null);
       await ui.capture('v2-legacy-active');
@@ -377,8 +377,8 @@ export default {
       await page.getByRole('button', { name: await ui.t('bots.send'), exact: true }).click();
       await page.getByTestId('bot-group-timeline').getByText('限频测试话题').waitFor();
       await page.locator('[data-bot-group-message-id="t1"]').getByTestId('bot-group-topic-reply-bar').click();
-      await page.getByText('已核对 Desktop 端慢速倒计时与右侧栏选中态联动。', { exact: true }).waitFor();
-      const threadPanel = page.locator('aside');
+      const threadPanel = page.locator('aside.thread-panel');
+      await threadPanel.getByText('已核对 Desktop 端慢速倒计时与右侧栏选中态联动。', { exact: true }).waitFor();
       await threadPanel.getByTestId('bot-group-slowmode-hint').waitFor();
       await threadPanel.locator('textarea').fill('在话题内回复并触发 30 秒慢速冷却。');
       await threadPanel.getByRole('button', { name: await ui.t('bots.groupChat.server.sendReply'), exact: true }).click();
