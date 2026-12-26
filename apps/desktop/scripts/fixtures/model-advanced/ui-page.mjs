@@ -259,7 +259,14 @@ export default {
     await ui.capture('model-compaction');
     await ui.capture('model-compaction-closeup', { locator: compaction });
     await compaction.getByRole('button', { name: await ui.t('settings.providers.models.advanced.compaction.restoreAria'), exact: true }).click();
-    await page.waitForFunction(() => document.querySelector('[data-model-compaction] span.tabular-nums')?.textContent?.trim() === '90%');
+    await page.waitForFunction(
+      (nativeValue) => {
+        const section = document.querySelector('[data-model-compaction]');
+        return section?.querySelector('[role="slider"]')?.getAttribute('aria-valuenow') === '90' &&
+          section.querySelector('span.tabular-nums')?.textContent?.trim() === nativeValue;
+      },
+      await ui.t('settings.providers.models.advanced.compaction.nativeValue'),
+    );
     await compaction.scrollIntoViewIfNeeded();
     await ui.capture('default-compaction');
     await ui.capture('default-compaction-closeup', { locator: compaction });
